@@ -490,6 +490,7 @@ def probe_frontend_target(
                 f"--window-size={w},{h}",
                 f"--virtual-time-budget={budget}",
             ]
+            chrome_timeout = 55 if os.name == "nt" else 35
             try:
                 p_shot = subprocess.run(
                     common_flags + [f"--screenshot={png_path}", target_url],
@@ -498,7 +499,7 @@ def probe_frontend_target(
                     encoding="utf-8",
                     errors="replace",
                     capture_output=True,
-                    timeout=35,
+                    timeout=chrome_timeout,
                     **hidden_subprocess_kwargs(),
                 )
                 if is_symlink_or_junction(png_path):
@@ -509,7 +510,7 @@ def probe_frontend_target(
                 elif p_shot.returncode != 0:
                     issues.append(f"[CHROMIUM_SCREENSHOT_WARN] exit={p_shot.returncode}: {(p_shot.stderr or '')[:500]}")
             except subprocess.TimeoutExpired:
-                issues.append("[CHROMIUM_TIMEOUT] Headless screenshot timed out after 35s.")
+                issues.append(f"[CHROMIUM_TIMEOUT] Headless screenshot timed out after {chrome_timeout}s.")
         finally:
             try:
                 rmtree_robust(prof_dir)
@@ -544,7 +545,7 @@ def probe_frontend_target(
                     encoding="utf-8",
                     errors="replace",
                     capture_output=True,
-                    timeout=35,
+                    timeout=chrome_timeout,
                     **hidden_subprocess_kwargs(),
                 )
                 if p_dom.stdout:
@@ -559,7 +560,7 @@ def probe_frontend_target(
                     if UNCAUGHT_RE.search(ln) and not any(ln.strip() in x for x in issues):
                         issues.append(f"[BROWSER_RUNTIME] {ln.strip()[:400]}")
             except subprocess.TimeoutExpired:
-                issues.append("[CHROMIUM_DOM_TIMEOUT] Headless DOM/Console capture timed out after 35s.")
+                issues.append(f"[CHROMIUM_DOM_TIMEOUT] Headless DOM/Console capture timed out after {chrome_timeout}s.")
         finally:
             try:
                 rmtree_robust(prof_dir2)

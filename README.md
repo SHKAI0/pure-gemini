@@ -1,8 +1,12 @@
 # Pure-Gemini (V4.7.1)
 
+[![CI](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml/badge.svg)](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/SHKAI0/pure-gemini)](https://github.com/SHKAI0/pure-gemini/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+
 **为 Gemini Desktop、Claude Code、Antigravity、Cursor 与 Codex 打造的确定性本地工程护栏 + 默认内置研发工作流套件**
 
-[English README](./README_EN.md) | [架构规范 (ARCHITECTURE.md)](./ARCHITECTURE.md) | [安全与威胁边界 (SECURITY.md)](./SECURITY.md) | [更新日志 (CHANGELOG.md)](./CHANGELOG.md) | [默认核心技能 (skills/pure-gemini-v4)](./skills/pure-gemini-v4/SKILL.md)
+[English README](./README_EN.md) | [下载最新版 (Releases)](https://github.com/SHKAI0/pure-gemini/releases/latest) | [架构规范 (ARCHITECTURE.md)](./ARCHITECTURE.md) | [安全与威胁边界 (SECURITY.md)](./SECURITY.md) | [更新日志 (CHANGELOG.md)](./CHANGELOG.md) | [默认核心技能 (skills/pure-gemini-v4)](./skills/pure-gemini-v4/SKILL.md)
 
 ---
 
@@ -52,21 +56,42 @@ AI 编程助手在真实工程里最常见的 5 个翻车点，单靠写 Prompt 
 
 ---
 
+## 平台支持矩阵
+
+| 平台 | 支持能力 | 安装方式 |
+|---|---|---|
+| **macOS（Apple Silicon arm64）** | 全量核心引擎 + 原生 Swift 菜单栏 App + Seatbelt 沙箱 + `kqueue` + Chrome CDP 复用 | [Releases 下载 `.app` 压缩包](https://github.com/SHKAI0/pure-gemini/releases/latest) 或 `scripts/install_local.sh` |
+| **macOS（Intel x86_64）** | 全量核心引擎 + CLI + Web 控制台 + MCP（可本地运行 `build_macos_app.py` 自建 App） | `scripts/install_local.sh` |
+| **Windows 10 / 11** | 全量核心引擎 + NTFS Junction 工作区 + Chrome/Edge 复用 + Web 控制台 + MCP（**无 `.exe` 菜单栏托盘外壳**） | PowerShell 一键安装 `scripts/install_windows.ps1` |
+| **Linux** | 全量核心引擎 + Docker 隔离 + Web 控制台 + MCP + CLI | `scripts/install_local.sh` |
+
+---
+
 ## 3 步快速上手
 
-### 方式 A：Gemini Desktop + macOS 原生菜单栏助手（推荐）
+### 方式 A：Gemini Desktop + macOS 原生菜单栏助手（Apple Silicon 推荐）
 
 1. **安装 macOS 助手（Apple Silicon arm64）**：
-   - 从 Releases 下载 `PureGemini-4.7.1-macos-arm64.zip`（或本地执行 `python3 scripts/package_release.py` 构建）；
-   - 解压后若 macOS 提示未公证，执行一次 `xattr -dr com.apple.quarantine PureGemini.app` 后打开，点击「安装」并运行「诊断」。
+   - 从 [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest) 下载 `PureGemini-4.7.1-macos-arm64.zip`；
+   - 解压后因开源包未做付费公证，执行一次 `xattr -dr com.apple.quarantine PureGemini.app` 后打开，点击「安装」并运行「诊断」。
 2. **上传默认核心技能包**：
-   - 在 Gemini Desktop 左侧 **Skills Manager** 上传发布的 **`pure-gemini-v4-skill.zip`**（单包已内置协议 + 头脑风暴 / 系统性排错 / 验收盲审全套工作流）；
+   - 在 Gemini Desktop 左侧 **Skills Manager** 上传 Releases 里的 **`pure-gemini-v4-skill-v4.7.1.zip`**（单包已内置协议 + 头脑风暴 / 系统性排错 / 验收盲审全套工作流）；
    - 在 Gemini Tasks 的 **Connected Folders** 挂载 `~/ag-workspaces`。
 3. **开始使用**：
    - 点击菜单栏「进入项目…」或「纳管普通目录…」，再点「📋 复制续接口令 ▸」粘贴到 Gemini 即可开干；
    - 讨论方案前点「🔒 只读讨论锁 ▸」锁住目标项目，拍板后点「⏳ 放行 30 分钟」自动打快照并执行。
 
-### 方式 B：Claude Code / Antigravity / Cursor / Codex（原生 MCP + 插件）
+### 方式 B：Windows 用户（PowerShell + Web 控制台 + MCP）
+
+```powershell
+git clone https://github.com/SHKAI0/pure-gemini.git
+cd pure-gemini
+powershell -ExecutionPolicy Bypass -File scripts/install_windows.ps1
+```
+
+安装完成后即可通过同步 CLI、MCP Server 或本地 Web 控制台管理工作区；配合 Gemini Desktop 时同样上传 **`pure-gemini-v4-skill-v4.7.1.zip`** 并挂载 `~/ag-workspaces`。
+
+### 方式 C：Claude Code / Antigravity / Cursor / Codex（原生 MCP + 插件）
 
 本仓库根目录已提供标准插件清单 [`.claude-plugin/plugin.json`](./.claude-plugin/plugin.json) 与可安装的 Python 包：
 
@@ -90,17 +115,17 @@ python3 pure_gemini_mcp.py --workspaces-root ~/ag-workspaces --state-root ~/ag-r
 }
 ```
 
-### 方式 C：跨平台本地 CLI / 守护进程（macOS / Linux / Windows）
+### 方式 D：本地自测与打包（macOS / Linux / Windows）
 
 ```bash
-# 运行全量自动化测试（400 项，零外部依赖）
+# 运行全量自动化测试（零外部依赖）
 PYTHONWARNINGS=error python3 -m unittest discover -s tests -q
 
-# 打包 Skill ZIP（及可选 macOS App ZIP + SHA256SUMS）
+# 打包 Skill ZIP（及可选 macOS App ZIP + desktop manifest + SHA256SUMS）
 python3 scripts/package_release.py
 ```
 
-Windows 用户可使用 [scripts/install_windows.ps1](./scripts/install_windows.ps1)；Linux / macOS CLI 用户可使用 [scripts/install_local.sh](./scripts/install_local.sh)。
+Linux / Intel macOS CLI 用户可直接执行 [scripts/install_local.sh](./scripts/install_local.sh)。
 
 ---
 

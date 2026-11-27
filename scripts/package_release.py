@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import pathlib
 import platform
 import subprocess
@@ -22,6 +23,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import ag_v4_lib  # noqa: E402
+from ag_v4_lib import release_feed  # noqa: E402
 
 
 def _sha256_file(path: pathlib.Path) -> str:
@@ -72,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--output-dir", type=pathlib.Path, default=PROJECT_ROOT / "dist")
     ap.add_argument("--app", type=pathlib.Path, default=None, help="Optional built PureGemini.app bundle to zip")
+    ap.add_argument("--app-zip", type=pathlib.Path, default=None, help="Optional pre-built PureGemini-*.zip to include in desktop manifest")
     args = ap.parse_args(argv)
 
     out_dir = args.output_dir.resolve()
@@ -86,12 +89,36 @@ def main(argv: list[str] | None = None) -> int:
     )
     artifacts.append(skill_zip)
 
+    app_zip: pathlib.Path | None = None
     if args.app is not None:
         app_zip = build_macos_app_zip(
             args.app,
             out_dir / f"PureGemini-{version}-macos-{arch}.zip",
         )
         artifacts.append(app_zip)
+    elif args.app_zip is not None:
+        app_zip = args.app_zip.resolve(strict=True)
+        artifacts.append(app_zip)
+
+    if app_zip is not None:
+        app_sha = _sha256_file(app_zip)
+        manifest_path = out_dir / release_feed._MANIFEST
+        manifest_payload = {
+            "schema": 1,
+            "releases": [
+                {
+                    "version": version,
+                    "channel": "stable",
+                    "platform": "darwin",
+                    "arch": arch,
+                    "required_capabilities": [],
+                    "url": f"{release_feed._DOWNLOAD}v{version}/{app_zip.name}",
+                    "sha256": app_sha,
+                }
+            ],
+        }
+        manifest_path.write_text(json.dumps(manifest_payload, indent=2) + "\n", encoding="utf-8")
+        print(f"MANIFEST: {manifest_path}")
 
     checksum_lines = [f"{_sha256_file(p)}  {p.name}" for p in artifacts]
     sums_path = out_dir / "SHA256SUMS"

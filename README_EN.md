@@ -1,8 +1,12 @@
 # Pure-Gemini (V4.7.1)
 
+[![CI](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml/badge.svg)](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/SHKAI0/pure-gemini)](https://github.com/SHKAI0/pure-gemini/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+
 **Deterministic Local Engineering Harness + Built-In Core Workflow Skill Pack for Gemini Desktop, Claude Code, Antigravity, Cursor & Codex**
 
-[中文文档 (README.md)](./README.md) | [Architecture](./ARCHITECTURE.md) | [Security Model](./SECURITY.md) | [Changelog](./CHANGELOG.md) | [Core Workflow Skill](./skills/pure-gemini-v4/SKILL.md)
+[中文文档 (README.md)](./README.md) | [Latest Release](https://github.com/SHKAI0/pure-gemini/releases/latest) | [Architecture](./ARCHITECTURE.md) | [Security Model](./SECURITY.md) | [Changelog](./CHANGELOG.md) | [Core Workflow Skill](./skills/pure-gemini-v4/SKILL.md)
 
 ---
 
@@ -48,15 +52,36 @@ Prompt rules alone cannot stop the 5 most common failure modes of autonomous AI 
 
 ---
 
+## Platform Support
+
+| Platform | Capabilities | Installation |
+|---|---|---|
+| **macOS (Apple Silicon arm64)** | Full core engine + Native Swift Menu-Bar App + Seatbelt + `kqueue` + Chrome CDP reuse | [Download `.app` ZIP from Releases](https://github.com/SHKAI0/pure-gemini/releases/latest) or `scripts/install_local.sh` |
+| **macOS (Intel x86_64)** | Full core engine + CLI + Web Dashboard + MCP (or build `.app` locally via `build_macos_app.py`) | `scripts/install_local.sh` |
+| **Windows 10 / 11** | Full core engine + NTFS Junction workspaces + Chrome/Edge reuse + Web Dashboard + MCP (no native `.exe` tray shell) | `powershell -ExecutionPolicy Bypass -File scripts/install_windows.ps1` |
+| **Linux** | Full core engine + Docker isolation + Web Dashboard + MCP + CLI | `scripts/install_local.sh` |
+
+---
+
 ## Quick Start
 
 ### Option A: Gemini Desktop + macOS Menu-Bar Companion (Apple Silicon)
 
-1. Download `PureGemini-4.7.1-macos-arm64.zip` from Releases (or run `python3 scripts/package_release.py` locally). If macOS warns on first launch (unsigned build), run `xattr -dr com.apple.quarantine PureGemini.app`, open it, and click **Install** → **Doctor**.
-2. Upload **`pure-gemini-v4-skill.zip`** in Gemini Desktop's **Skills Manager** (bundles both the harness protocol and all built-in engineering workflow playbooks in one ZIP), and connect `~/ag-workspaces` in **Connected Folders**.
+1. Download `PureGemini-4.7.1-macos-arm64.zip` from [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest). Because this open-source build is ad-hoc signed (not notarized), run `xattr -dr com.apple.quarantine PureGemini.app` once before opening, then click **Install** → **Doctor**.
+2. Upload **`pure-gemini-v4-skill-v4.7.1.zip`** from Releases in Gemini Desktop's **Skills Manager** (bundles both the harness protocol and all built-in engineering workflow playbooks in one ZIP), and connect `~/ag-workspaces` in **Connected Folders**.
 3. Open a project from the menu bar, copy its per-project resume prompt, and toggle per-project Plan Mode / 30-minute timed unlocks as needed.
 
-### Option B: Claude Code / Antigravity / Cursor / Codex (MCP + Plugin)
+### Option B: Windows (PowerShell + Web Dashboard + MCP)
+
+```powershell
+git clone https://github.com/SHKAI0/pure-gemini.git
+cd pure-gemini
+powershell -ExecutionPolicy Bypass -File scripts/install_windows.ps1
+```
+
+For Gemini Desktop on Windows, upload **`pure-gemini-v4-skill-v4.7.1.zip`** and connect `~/ag-workspaces` in **Connected Folders**.
+
+### Option C: Claude Code / Antigravity / Cursor / Codex (MCP + Plugin)
 
 ```bash
 git clone https://github.com/SHKAI0/pure-gemini.git
@@ -77,17 +102,17 @@ Add to your MCP client config:
 }
 ```
 
-### Option C: Test & Package Locally (Python >= 3.9, Zero External Dependencies)
+### Option D: Test & Package Locally (Python >= 3.9, Zero External Dependencies)
 
 ```bash
-# Run the full 400-test regression suite
+# Run the full regression suite
 PYTHONWARNINGS=error python3 -m unittest discover -s tests -q
 
-# Build release Skill ZIP (+ optional macOS App ZIP and SHA256SUMS)
+# Build release Skill ZIP (+ optional macOS App ZIP, desktop manifest, and SHA256SUMS)
 python3 scripts/package_release.py
 ```
 
-See [scripts/install_windows.ps1](./scripts/install_windows.ps1) for Windows and [scripts/install_local.sh](./scripts/install_local.sh) for Linux/macOS CLI setup.
+See [scripts/install_local.sh](./scripts/install_local.sh) for Linux/macOS CLI setup.
 
 ## License
 
