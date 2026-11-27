@@ -46,7 +46,7 @@ class BrowserMailboxTests(unittest.TestCase):
         return json.loads((self.supervisor.priv_res_dir / f"{ident}.json").read_bytes())
 
     def test_handoff_explains_health_browser_trust_and_connected_screenshots(self):
-        handoff = (self.supervisor.ctl / "HANDOFF.md").read_text()
+        handoff = (self.supervisor.ctl / "HANDOFF.md").read_text(encoding="utf-8")
         for term in ("desktop_health", '"action": "browser"', '"action": "launch"', '"action": "open"',
                      '"action": "snapshot"', "8", "untrusted", "_supervisor/ctl/artifacts/"):
             self.assertIn(term, handoff)
@@ -67,7 +67,7 @@ class BrowserMailboxTests(unittest.TestCase):
         self.assertEqual(list(self.public.iterdir()), [file])
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
-        public_receipt = (self.supervisor.res_dir / "res_capture.md").read_text()
+        public_receipt = (self.supervisor.res_dir / "res_capture.md").read_text(encoding="utf-8")
         self.assertIn(paths[0], public_receipt)
         self.assertNotIn(str(first), public_receipt)
 

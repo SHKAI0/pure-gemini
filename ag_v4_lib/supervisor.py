@@ -1730,7 +1730,11 @@ class GlobalSupervisor:
             provisioned: list[dict] = []
             if self.ws_root.is_dir():
                 for d in sorted(self.ws_root.iterdir()):
-                    if d.is_dir() and d.name != "_supervisor" and (d / "worktree").exists():
+                    try:
+                        is_slot_dir = d.is_dir() and d.name != "_supervisor" and (d / "worktree").exists()
+                    except OSError:
+                        continue
+                    if is_slot_dir:
                         scfg = load_json_dict(self.st_root / d.name / "slot_config.json", {})
                         provisioned.append(
                             {

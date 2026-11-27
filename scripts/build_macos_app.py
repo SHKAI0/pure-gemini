@@ -42,6 +42,15 @@ def _copy_python_runtime(source: Path, target: Path) -> Path:
                 path.resolve(strict=True).relative_to(target)
             except (ValueError, OSError, RuntimeError) as error:
                 raise ValueError(f"Unsafe or dangling runtime symlink: {path.relative_to(target)}") from error
+    # Scrub build-host user paths from bundled Python sysconfig metadata
+    for sysconfig_file in target.rglob("_sysconfigdata*.py"):
+        if sysconfig_file.is_symlink() or not sysconfig_file.is_file():
+            continue
+        original = sysconfig_file.read_text(encoding="utf-8", errors="ignore")
+        cleaned = re.sub(r"/Users/[^/\s\"']+/[^\s\"']*/python-runtime/[^/\s\"']+", "/opt/pure-gemini/python-runtime", original)
+        cleaned = re.sub(r"/Users/[^/\s\"']+", "/opt/pure-gemini", cleaned)
+        if cleaned != original:
+            sysconfig_file.write_text(cleaned, encoding="utf-8")
     python = target / "bin" / "python3"
     if not python.is_file() or not os.access(python, os.X_OK):
         raise ValueError("The Python runtime must include executable bin/python3")

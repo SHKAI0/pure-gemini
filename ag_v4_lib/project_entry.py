@@ -218,9 +218,45 @@ class ProjectEntry:
                 candidate = path / name
                 if candidate.is_file() and os.access(candidate, os.X_OK):
                     raise ProjectError('仓库配置了可执行 Git hook。入口不会自动运行仓库脚本，请先人工处理。')
-        rc, filters = _git(repo, ['config', '--get-regexp', r'^filter\..*\.(clean|smudge|process)$'])
-        if rc not in (0, 1) or filters:
+        rc, filters = _git(repo, ['config', '--show-scope', '--get-regexp', r'^filter\..*\.(clean|smudge|process)$'])
+        if rc not in (0, 1):
             raise ProjectError('仓库配置了 checkout filter。入口不会自动运行下载或转换脚本，请先人工处理。')
+        if filters:
+            global_filter_names: set[str] = set()
+            for line in filters.splitlines():
+                parts = line.split(None, 2)
+                if len(parts) < 2:
+                    raise ProjectError('仓库配置了 checkout filter。入口不会自动运行下载或转换脚本，请先人工处理。')
+                scope, key = parts[0].lower(), parts[1]
+                if scope not in ('system', 'global'):
+                    raise ProjectError('仓库配置了 checkout filter。入口不会自动运行下载或转换脚本，请先人工处理。')
+                match = re.match(r'^filter\.(.+)\.(?:clean|smudge|process)$', key)
+                if match:
+                    global_filter_names.add(match.group(1))
+            if global_filter_names:
+                attr_paths: list[Path] = []
+                rc_attr, info_attr = _git(repo, ['rev-parse', '--git-path', 'info/attributes'])
+                if rc_attr == 0 and info_attr:
+                    p_info = Path(info_attr) if Path(info_attr).is_absolute() else (repo / info_attr)
+                    if p_info.is_file():
+                        attr_paths.append(p_info)
+                rc_ls, tracked_attrs = _git(repo, ['ls-files', '--', '.gitattributes', '**/.gitattributes'])
+                if rc_ls == 0 and tracked_attrs:
+                    for rel in tracked_attrs.splitlines():
+                        p_attr = repo / rel
+                        if p_attr.is_file():
+                            attr_paths.append(p_attr)
+                root_attr = repo / '.gitattributes'
+                if root_attr.is_file() and root_attr not in attr_paths:
+                    attr_paths.append(root_attr)
+                for p_attr in attr_paths:
+                    try:
+                        attr_text = p_attr.read_text(encoding='utf-8', errors='replace')
+                    except OSError:
+                        raise ProjectError('仓库配置了 checkout filter。入口不会自动运行下载或转换脚本，请先人工处理。')
+                    for fname in global_filter_names:
+                        if re.search(rf'(?:^|\s)filter={re.escape(fname)}(?:\s|$)', attr_text):
+                            raise ProjectError('仓库配置了 checkout filter。入口不会自动运行下载或转换脚本，请先人工处理。')
         rc, monitor = _git(repo, ['config', '--get-all', 'core.fsmonitor'])
         if rc not in (0, 1) or any(v.lower() not in ('false', 'true', '') for v in monitor.splitlines()):
             raise ProjectError('仓库配置了外部文件监控脚本，入口不会自动运行它。')

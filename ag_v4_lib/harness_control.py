@@ -274,9 +274,13 @@ def discover_projects(ws_root: pathlib.Path, state_root: pathlib.Path, *, includ
 
     for child in ws.iterdir():
         name = child.name
-        if name == "_supervisor" or name.startswith(".") or is_symlink_or_junction(child) or not child.is_dir():
+        try:
+            if name == "_supervisor" or name.startswith(".") or is_symlink_or_junction(child) or not child.is_dir():
+                continue
+            is_git_slot = (child / "worktree").is_dir() and not is_symlink_or_junction(child / "worktree")
+        except OSError:
             continue
-        if (child / "worktree").is_dir() and not is_symlink_or_junction(child / "worktree"):
+        if is_git_slot:
             kind = "git_slot"
             work_dir = (child / "worktree").resolve()
             ctl_dir = (child / "ctl").resolve()
