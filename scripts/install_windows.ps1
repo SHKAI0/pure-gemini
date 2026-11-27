@@ -147,8 +147,20 @@ for ($i = 0; $i -lt 50; $i++) {
     Start-Sleep -Milliseconds 150
 }
 
+if (-not $Ready -and $RegisteredViaTask) {
+    Write-Warning "Scheduled task did not refresh HANDOFF.md within 7.5s; starting background supervisor directly."
+    Start-Process -FilePath $PyBin -ArgumentList @($SupScript, "watch", "--policy", $Policy, "--quiet") -WorkingDirectory $UserHome -WindowStyle Hidden
+    for ($i = 0; $i -lt 50; $i++) {
+        if ((Test-Path $Handoff) -and ((Get-Item $Handoff).LastWriteTime -ge $StartTime.AddSeconds(-2))) {
+            $Ready = $true
+            break
+        }
+        Start-Sleep -Milliseconds 150
+    }
+}
+
 if (-not $Ready) {
-    Write-Warning "Supervisor process started, but HANDOFF.md was not refreshed within 7.5s."
+    Write-Warning "Supervisor process started, but HANDOFF.md was not refreshed within 15s."
 }
 
 $PyConsole = Join-Path (Split-Path $PyBin -Parent) "python.exe"

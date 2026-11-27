@@ -14,6 +14,7 @@ import threading
 import typing
 
 from .git_ops import atomic_write_bytes, ensure_safe_ctl_path
+from .platform_compat import hidden_subprocess_kwargs
 
 SECRET_SCOPE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 SECRET_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
@@ -93,27 +94,30 @@ def _vault_file(state_root: pathlib.Path, scope: str) -> pathlib.Path:
     st_root = state_root.resolve()
     vault_dir = st_root / "_secrets"
     ensure_safe_ctl_path(st_root, vault_dir)
+    existed = vault_dir.is_dir()
     vault_dir.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
-        try:
-            who = subprocess.run(["whoami"], capture_output=True, text=True, timeout=5)
-            user_id = (who.stdout or "").strip()
-            if user_id:
-                subprocess.run(
-                    [
-                        "icacls",
-                        str(vault_dir),
-                        "/inheritance:r",
-                        "/grant:r",
-                        f"{user_id}:(OI)(CI)F",
-                        "*S-1-5-18:(OI)(CI)F",
-                        "*S-1-5-32-544:(OI)(CI)F",
-                    ],
-                    capture_output=True,
-                    timeout=10,
-                )
-        except OSError:
-            pass
+        if not existed:
+            try:
+                who = subprocess.run(["whoami"], capture_output=True, text=True, timeout=5, **hidden_subprocess_kwargs())
+                user_id = (who.stdout or "").strip()
+                if user_id:
+                    subprocess.run(
+                        [
+                            "icacls",
+                            str(vault_dir),
+                            "/inheritance:r",
+                            "/grant:r",
+                            f"{user_id}:(OI)(CI)F",
+                            "*S-1-5-18:(OI)(CI)F",
+                            "*S-1-5-32-544:(OI)(CI)F",
+                        ],
+                        capture_output=True,
+                        timeout=10,
+                        **hidden_subprocess_kwargs(),
+                    )
+            except OSError:
+                pass
     else:
         try:
             os.chmod(vault_dir, 0o700)

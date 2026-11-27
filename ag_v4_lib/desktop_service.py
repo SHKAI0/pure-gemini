@@ -695,16 +695,21 @@ class DesktopService:
                 raise DesktopError('PureGemini.app 缺少完整的随包运行时。')
         if not all(os.access(app / path, os.X_OK) for path in (_APP_EXE, _RUNTIME + '/python/bin/python3')):
             raise DesktopError('PureGemini.app 缺少可执行的随包运行时。')
-        rel_raw = _bounded_review_read(app, 'Contents/Resources/release.json', 1 << 16)
-        if rel_raw is not None:
+        rel_path = app / 'Contents/Resources/release.json'
+        if rel_path.is_file() and not rel_path.is_symlink():
             try:
-                rel_meta = json.loads(rel_raw.decode('utf-8'))
-            except (UnicodeDecodeError, ValueError):
-                rel_meta = {}
-            if isinstance(rel_meta, dict) and rel_meta.get('agent_browser_version'):
-                ab_bin = app / 'Contents/Resources/bin/agent-browser'
-                if not ab_bin.is_file() or not ab_bin.resolve().is_relative_to(app) or not os.access(ab_bin, os.X_OK):
-                    raise DesktopError('PureGemini.app 声明了内置浏览器桥但缺少可执行的 agent-browser。')
+                rel_raw = _bounded_review_read(app, 'Contents/Resources/release.json', 1 << 16)
+            except (OSError, ValueError):
+                rel_raw = None
+            if rel_raw is not None:
+                try:
+                    rel_meta = json.loads(rel_raw.decode('utf-8'))
+                except (UnicodeDecodeError, ValueError):
+                    rel_meta = {}
+                if isinstance(rel_meta, dict) and rel_meta.get('agent_browser_version'):
+                    ab_bin = app / 'Contents/Resources/bin/agent-browser'
+                    if not ab_bin.is_file() or not ab_bin.resolve().is_relative_to(app) or not os.access(ab_bin, os.X_OK):
+                        raise DesktopError('PureGemini.app 声明了内置浏览器桥但缺少可执行的 agent-browser。')
         return app
 
     def _ensure_live(self) -> bool:
