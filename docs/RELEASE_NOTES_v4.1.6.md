@@ -1,0 +1,10 @@
+# Pure-Gemini v4.1.6 Release Notes
+
+## Highlights
+Closes all 9 findings (**2 `[P1]` + 4 `[P2]` + 3 `[P3]`**) surfaced by the Round-5 zero-context independent re-audit of `v4.1.5`:
+
+- **Loopback-Isolated & Root-Consistent `probe_ui`**: Blocks root-relative `/...` asset and `<base href>` references on `file://` targets in Stage 1 (matching Chromium `file:///` resolution), inspects `iframe` (including recursive `srcdoc`), `embed`, `object`, `video`, `audio`, `source`, `track`, `image`/`feimage`/`use`, `input[type=image]`, `srcset`, `<base>`, `<meta http-equiv="refresh">`, and `<link href>`, and enforces `--host-resolver-rules` loopback DNS isolation in Stage 2.
+- **Tier-2 `<slot>/ctl/` Symlink Containment**: Enforces `ensure_safe_ctl_path()`, `safe_ctl_write_bytes()`, and `O_NOFOLLOW` across control mailboxes so symlinked `UI_DIAGNOSTICS.md`, `REVIEW_DIFF.html`, `REVIEW_FEEDBACK.json`, `HANDOFF.md`, `artifacts/*.png`, `responses/res_*.md`, or `requests/req_*.json` files cannot read or write outside `ctl/`.
+- **Tracked `vendor/` / `build/` Fidelity in `check` Mode & Sub-Worktrees**: Preserves Git-tracked modifications inside `vendor/`, `build/`, `target/`, and `dist/` during `pure-gemini-v4 check`, `pure-gemini-v3 check`, `pure-gemini-v2 check`, and `active_sub_worktrees()`.
+- **Non-Short-Circuiting `slot_dispatch` Policy & `$HOME/.*` Seatbelt Hardening**: Validates every recipe source independently under `standard` mode (stopping stale `turbo` daemons immediately), rejects all `$HOME/.*` dot-directories and `<slot>/ctl` as `host_exec` `cwd`, and adds trailing Seatbelt write-denies for `$HOME/.*`, `<slot>/ctl`, and nested `<cwd>/.+/.git` pointer files.
+- **Diff Hunk Fidelity, Redaction & Indexed Trigram Signatures**: Keeps `--- ...` / `+++ ...` content lines intact inside unified diff `@@` hunks, tightens `REPO_NAME_RE`, opens `audit.log` at `0o600`, redacts single-token `https://token@host` URLs and dotted `glpat-*` tokens, enforces `rg --no-config`, and resolves trigram symbol signatures via `file_ast_cache` primary-key lookups.

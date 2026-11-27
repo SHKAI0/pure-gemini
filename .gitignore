@@ -1,0 +1,33 @@
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Packaging / virtual environments
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+
+# SQLite databases & temporary runner state
+*.db
+*.db-wal
+*.db-shm
+*.lock
+.agv4_tmp_*
+.agv3_tmp_*
+.grun_tmp_*
+ag-workspaces/
+ag-runner-state/
+
+# macOS / Editor
+.DS_Store
+.idea/
+.vscode/
+
+# Host-specific dashboard service configuration
+/local-service.json

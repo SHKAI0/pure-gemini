@@ -1,0 +1,19 @@
+{
+  "name": "pure-gemini",
+  "version": "4.7.1",
+  "description": "Deterministic local engineering harness & default Superpowers-grade workflow skill pack for AI coding agents (Gemini Desktop, Claude Code, Antigravity, Cursor, Codex): kernel Plan Mode lock, browser write gate, APFS/Git snapshots & undo, dual personal Chrome CDP bridge, Local Secret Vault, PageRank compact code map, and zero-disconnect local blind review.",
+  "license": "MIT",
+  "repository": "https://github.com/SHKAI0/pure-gemini",
+  "skills": [
+    "skills/pure-gemini-v4"
+  ],
+  "mcpServers": {
+    "pure-gemini": {
+      "command": "python3",
+      "args": [
+        "-B",
+        "${CLAUDE_PLUGIN_ROOT}/pure_gemini_mcp.py"
+      ]
+    }
+  }
+}

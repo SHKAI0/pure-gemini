@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pure-gemini"
+version = "4.7.1"
+description = "Deterministic local engineering harness & commit gatekeeper for AI coding agents (MCP + CLI + Mailbox | macOS, Windows, Linux): isolated Git worktrees, clean-snapshot checkpoint gates, optional Docker network-none sandbox, SQLite FTS5/AST blast-radius index, headless UI probe, and interactive diff review."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+keywords = [
+  "ai-agent",
+  "coding-agent",
+  "mcp",
+  "mcp-server",
+  "gemini",
+  "claude-code",
+  "antigravity",
+  "git-worktree",
+  "sqlite-fts5",
+  "code-review",
+  "sandbox",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Environment :: MacOS X",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Software Development :: Quality Assurance",
+  "Topic :: Software Development :: Version Control :: Git",
+]
+dependencies = []
+
+[project.scripts]
+pure-gemini-desktop = "pure_gemini_desktop:main"
+pure-gemini-dashboard = "ag_v4_lib.dashboard:main"
+pure-gemini-mcp = "pure_gemini_mcp:main"
+pure-gemini-supervisor = "pure_gemini_supervisor:main"
+pure-gemini-v4 = "pure_gemini_v4:main"
+pure-gemini-v3 = "pure_gemini_v3:main"
+pure-gemini-v2 = "pure_gemini_runner:main"
+
+[tool.setuptools]
+py-modules = ["pure_gemini_client", "pure_gemini_desktop", "pure_gemini_mcp", "pure_gemini_supervisor", "pure_gemini_v4", "pure_gemini_v3", "pure_gemini_runner"]
+packages = ["ag_v4_lib", "ag_v3_lib"]

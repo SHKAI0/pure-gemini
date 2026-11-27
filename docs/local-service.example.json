@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "label": "com.puregemini.localapp.pure-gemini-dashboard-01234567",
+  "name": "Pure-Gemini Dashboard",
+  "program": "/usr/bin/python3",
+  "arguments": ["-m", "ag_v4_lib.dashboard", "--port", "18443"],
+  "working_directory": "/absolute/path/to/pure-gemini",
+  "host": "127.0.0.1",
+  "port": 18443,
+  "frontend_url": "http://127.0.0.1:18443/",
+  "health_url": "http://127.0.0.1:18443/health",
+  "log_slug": "pure-gemini-dashboard-01234567"
+}

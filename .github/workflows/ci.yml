@@ -1,0 +1,241 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-linux:
+    name: test (ubuntu-latest, ${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.13"]
+    runs-on: ubuntu-latest
+    env:
+      PYTHONWARNINGS: error
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Configure Git identity for worktree/snapshot tests
+        run: |
+          git config --global user.name "CI Runner"
+          git config --global user.email "ci@users.noreply.github.com"
+
+      - name: Shell script syntax check
+        run: |
+          bash -n scripts/*.sh
+
+      - name: Strict zero-warning bytecode compilation check
+        run: |
+          python -W error -m py_compile pure_gemini_desktop.py pure_gemini_mcp.py pure_gemini_supervisor.py pure_gemini_v4.py pure_gemini_v3.py pure_gemini_runner.py ag_v4_lib/*.py ag_v3_lib/*.py tests/*.py benchmarks/*.py
+
+      - name: Run unit and end-to-end test suite (zero warnings incl. child daemons)
+        run: |
+          python -W error -m unittest discover -s tests -v
+
+      - name: Run quick scale benchmark smoke test (1,000 files)
+        run: |
+          python -W error benchmarks/bench_v3_vs_v4.py --files 1000
+
+  test-container:
+    name: test (real Docker isolation)
+    runs-on: ubuntu-latest
+    env:
+      PYTHONWARNINGS: error
+      PYTHONDONTWRITEBYTECODE: "1"
+      PURE_GEMINI_DOCKER_TESTS: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Prepare real Docker runtime and offline test image
+        run: |
+          docker info
+          docker pull python:3.12-slim
+          docker build -t pure-gemini-ci:pytest - <<'DOCKERFILE'
+          FROM python:3.12-slim
+          RUN python -m pip install --no-cache-dir pytest==8.3.5
+          DOCKERFILE
+
+      - name: Verify real container isolation and clean-archive commit gates
+        run: python -W error -m unittest tests.test_v4_container_live -v
+
+  test-macos:
+    name: test (macos-15-intel, 3.9 + 3.13)
+    runs-on: macos-15-intel
+    env:
+      PYTHONWARNINGS: error
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.9 and 3.13 in single macOS VM
+        uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.9
+            3.13
+
+      - name: Provision pinned Chrome for Testing for real UI probes
+        env:
+          CFT_VERSION: "158.0.8127.88"
+        run: |
+          curl --fail --location --retry 3 \
+            "https://storage.googleapis.com/chrome-for-testing-public/${CFT_VERSION}/mac-x64/chrome-mac-x64.zip" \
+            --output "$RUNNER_TEMP/chrome-for-testing.zip"
+          ditto -x -k "$RUNNER_TEMP/chrome-for-testing.zip" "$RUNNER_TEMP/chrome-for-testing"
+          chrome_bin="$RUNNER_TEMP/chrome-for-testing/chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+          test -x "$chrome_bin"
+          printf 'AG_CHROME_BIN=%s\n' "$chrome_bin" >> "$GITHUB_ENV"
+
+      - name: Verify real browser screenshot and JavaScript rendering
+        run: |
+          python3.13 - <<'PY'
+          import os
+          import pathlib
+          import platform
+          import subprocess
+          import tempfile
+          from ag_v4_lib.ui_probe import probe_frontend_target
+
+          browser = os.environ["AG_CHROME_BIN"]
+          print("Browser:", browser, flush=True)
+          print("Runner:", platform.platform(), os.environ.get("ImageVersion", "unknown"), flush=True)
+          subprocess.run([browser, "--version"], check=True, timeout=15)
+          with tempfile.TemporaryDirectory(prefix="cft-smoke-") as tmp:
+              root = pathlib.Path(tmp).resolve()
+              worktree, ctl = root / "worktree", root / "ctl"
+              worktree.mkdir()
+              ctl.mkdir()
+              (worktree / "index.html").write_text(
+                  '<!doctype html><html><body><main>Browser check</main>'
+                  '<script>document.body.setAttribute("data-cft-smoke", "executed");</script>'
+                  '</body></html>', encoding="utf-8")
+              rc, report = probe_frontend_target(worktree, ctl, "cft-smoke", "index.html")
+              assert rc == 0, report
+              assert (ctl / "artifacts/ui_probe_cft-smoke.png").stat().st_size > 0, report
+              assert 'data-cft-smoke="executed"' in report, report
+              print("Real screenshot and rendered JavaScript DOM passed.")
+          PY
+
+      - name: Configure Git identity for worktree/snapshot tests
+        run: |
+          git config --global user.name "CI Runner"
+          git config --global user.email "ci@users.noreply.github.com"
+
+      - name: Shell script syntax check
+        run: |
+          bash -n scripts/*.sh
+
+      - name: Verify Python 3.9 baseline (kqueue + Seatbelt + zero warnings)
+        run: |
+          python3.9 --version
+          python3.9 -W error -m py_compile pure_gemini_desktop.py pure_gemini_mcp.py pure_gemini_supervisor.py pure_gemini_v4.py pure_gemini_v3.py pure_gemini_runner.py ag_v4_lib/*.py ag_v3_lib/*.py tests/*.py benchmarks/*.py
+          python3.9 -W error -m unittest discover -s tests -v
+
+      - name: Verify Python 3.13 + empirical kqueue benchmark smoke test
+        run: |
+          python3.13 --version
+          python3.13 -W error -m py_compile pure_gemini_desktop.py pure_gemini_mcp.py pure_gemini_supervisor.py pure_gemini_v4.py pure_gemini_v3.py pure_gemini_runner.py ag_v4_lib/*.py ag_v3_lib/*.py tests/*.py benchmarks/*.py
+          python3.13 -W error -m unittest discover -s tests -v
+          python3.13 -W error benchmarks/bench_v3_vs_v4.py --files 1000
+
+  test-windows:
+    name: test (windows-latest, 3.13)
+    runs-on: windows-latest
+    env:
+      PYTHONWARNINGS: error
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Configure Git identity for worktree/snapshot tests
+        run: |
+          git config --global user.name "CI Runner"
+          git config --global user.email "ci@users.noreply.github.com"
+
+      - name: PowerShell installer syntax check
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "scripts/install_windows.ps1"), [ref]$null, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+
+      - name: Strict zero-warning bytecode compilation check (V4 + Windows compat)
+        shell: pwsh
+        run: |
+          python -W error -m py_compile pure_gemini_desktop.py pure_gemini_mcp.py pure_gemini_supervisor.py pure_gemini_v4.py (Get-ChildItem ag_v4_lib/*.py).FullName tests/test_v4_windows_compat.py tests/test_v4_windows_live_e2e.py tests/test_v4_v430_architecture.py tests/test_v4_audit_supervisor.py tests/test_v4_hardening_round6.py tests/test_v4_e2e.py tests/test_v4_supervisor.py
+
+      - name: Run exhaustive Windows live E2E, NTFS Junction, Chrome/Edge, MCP, security & V4 suite
+        shell: pwsh
+        run: |
+          python -W error -m unittest tests/test_v4_windows_compat.py tests/test_v4_windows_live_e2e.py tests/test_v4_v430_architecture.py tests/test_v4_release_regressions.py tests/test_v4_audit_supervisor.py tests/test_v4_hardening_round6.py tests/test_v4_e2e.py tests/test_v4_supervisor.py tests/test_v4_dashboard.py tests/test_v4_dashboard_feedback.py tests/test_v4_activity.py tests/test_v4_updates.py tests/test_v4_release_feed.py tests/test_v4_browser_ops.py tests/test_v4_browser_mailbox.py tests/test_v4_desktop.py tests/test_v4_maintenance_integration.py -v
+
+      - name: Verify connection and continuation capabilities on Windows
+        # Portable validation/status paths remain available where task start is unsupported.
+        run: python -W error -m unittest tests.test_v4_connection_probe tests.test_desktop_service tests.test_v4_project_tasks tests.test_v4_task_summary tests.test_v441_integration -v
+
+      - name: Repeat real Windows slot shutdown and lock-release regressions
+        shell: pwsh
+        run: |
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            Write-Host "Slot lifecycle repetition $attempt/3"
+            python -W error -m unittest tests.test_v4_v430_architecture.TestV430Architecture.test_02_sync_cli_call_coexists_with_live_background_supervisor_and_slot_daemon tests.test_v4_audit_supervisor.TestSupervisorAuditRegressions.test_issue5_and_v412_slot_identity_mismatch_and_standard_recipe_mode -v
+            if ($LASTEXITCODE -ne 0) { throw "Slot lifecycle repetition $attempt failed" }
+          }
+
+      - name: Live end-to-end execution of scripts/install_windows.ps1 (install -> live ping & sync CLI -> uninstall)
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1 -Policy standard
+          $handoff = Join-Path $env:USERPROFILE "ag-workspaces\_supervisor\ctl\HANDOFF.md"
+          $mcpScript = Join-Path $env:USERPROFILE "pure_gemini_mcp.py"
+          $supScript = Join-Path $env:USERPROFILE "pure_gemini_supervisor.py"
+          if (-not (Test-Path $handoff)) { throw "HANDOFF.md missing after install_windows.ps1!" }
+          if (-not (Test-Path $mcpScript)) { throw "pure_gemini_mcp.py missing after install_windows.ps1!" }
+          $cliOut = python $supScript call --action ping --json
+          $cliExit = $LASTEXITCODE
+          $cliResult = ($cliOut -join "`n") | ConvertFrom-Json
+          if ($cliExit -ne 0 -or $cliResult.rc -ne 0 -or $cliResult.output -notmatch "SUPERVISOR_ONLINE") { throw "Sync CLI call failed against live Windows Supervisor: $cliOut" }
+          $reqDir = Join-Path $env:USERPROFILE "ag-workspaces\_supervisor\ctl\requests"
+          $resFile = Join-Path $env:USERPROFILE "ag-workspaces\_supervisor\ctl\responses\res_ci_live_ping.md"
+          '{"request_id":"ci_live_ping","action":"ping"}' | Set-Content -Encoding UTF8 (Join-Path $reqDir "req_ci_live_ping.json")
+          for ($i = 0; $i -lt 60; $i++) {
+            if (Test-Path $resFile) { break }
+            Start-Sleep -Milliseconds 150
+          }
+          if (-not (Test-Path $resFile)) { throw "Live Windows Supervisor did not reply to ping!" }
+          $resTxt = Get-Content -Raw $resFile
+          Write-Host $resTxt
+          if ($resTxt -notmatch "SUPERVISOR_ONLINE") { throw "Unexpected ping response: $resTxt" }
+          powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1 -Uninstall
+          $leftover = Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like "*pure_gemini_supervisor.py*" }
+          if ($leftover) { throw "Leftover supervisor process after -Uninstall: $($leftover.ProcessId)" }

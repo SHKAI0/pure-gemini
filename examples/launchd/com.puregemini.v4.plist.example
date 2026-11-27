@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.puregemini.v4.slot-example</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>/Users/YOUR_USERNAME/pure_gemini_v4.py</string>
+    <string>watch</string>
+    <string>--slot</string>
+    <string>my-project</string>
+    <string>--verify</string>
+    <string>python3 -m unittest discover -s tests -v</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/puregemini-v4.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/puregemini-v4.err.log</string>
+</dict>
+</plist>
