@@ -51,15 +51,20 @@ jobs:
       - name: Fetch clean relocatable python-build-standalone (${{ matrix.pbs_arch }})
         env:
           PBS_ARCH: ${{ matrix.pbs_arch }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/pbs
           ASSET_URL=$(python3 - <<'PY'
           import json, os, urllib.request
           arch = os.environ["PBS_ARCH"]
+          headers = {"User-Agent": "PureGemini-Release-CI"}
+          tok = os.environ.get("GH_TOKEN", "").strip()
+          if tok:
+              headers["Authorization"] = f"Bearer {tok}"
           req = urllib.request.Request(
               "https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest",
-              headers={"User-Agent": "PureGemini-Release-CI"},
+              headers=headers,
           )
           data = json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8"))
           for a in data.get("assets", []):
