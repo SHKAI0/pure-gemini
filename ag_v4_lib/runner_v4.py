@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import pathlib
@@ -797,10 +798,93 @@ class V4Runner:
             or any(nm.endswith(sfx) for sfx in (".test.ts", ".test.tsx", ".test.js", ".test.jsx", ".test.mjs", ".spec.ts", ".spec.tsx", ".spec.js", ".spec.jsx", ".spec.mjs"))
         )
 
+    _LOOP_GUARD_ACTIONS = frozenset({
+        "verify",
+        "quick_verify",
+        "test_impact",
+        "project_task",
+        "ui_probe",
+        "checkpoint",
+    })
+
+    def _worktree_change_fingerprint(self) -> str:
+        """Compute a fast fingerprint of current worktree edits for no-change retry detection."""
+        h = hashlib.sha256()
+        try:
+            rc, out = sh_git(["status", "--porcelain=v1", "-uall"], cwd=self.repo, timeout=10)
+            if rc == 0:
+                for line in out.splitlines()[:300]:
+                    rel = line[3:].strip()
+                    if " -> " in rel:
+                        rel = rel.split(" -> ", 1)[1].strip()
+                    if not rel or is_ephemeral_cache_path(rel):
+                        continue
+                    h.update(line[:3].encode("utf-8", errors="replace"))
+                    p = self.repo / rel
+                    try:
+                        st = p.lstat()
+                        h.update(f"|{rel}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8", errors="replace"))
+                    except OSError:
+                        h.update(f"|{rel}:missing".encode("utf-8", errors="replace"))
+                return h.hexdigest()[:24]
+        except Exception:
+            pass
+        # Fallback for non-git trees: sample top-level mtimes/sizes
+        try:
+            items = sorted(self.repo.iterdir(), key=lambda x: x.name)[:200]
+            for item in items:
+                if item.name == ".git" or is_ephemeral_cache_path(item.name):
+                    continue
+                try:
+                    st = item.lstat()
+                    h.update(f"|{item.name}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8", errors="replace"))
+                except OSError:
+                    continue
+        except OSError:
+            pass
+        return h.hexdigest()[:24]
+
+    def _apply_no_change_loop_guard(self, payload: dict, rc: int, body: str) -> tuple[int, str]:
+        action = str(payload.get("action", "")).strip()
+        if action not in self._LOOP_GUARD_ACTIONS:
+            return rc, body
+        if action == "project_task" and str(payload.get("op", "")).strip().lower() in {"status", "logs", "list"}:
+            return rc, body
+        guard_path = self.state / "retry_loop_guard.json"
+        if rc == 0:
+            try:
+                guard_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return rc, body
+        sig_obj = {k: v for k, v in payload.items() if k not in {"request_id", "wait", "wait_seconds", "timeout"}}
+        sig = hashlib.sha256(json.dumps(sig_obj, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:24]
+        tree_fp = self._worktree_change_fingerprint()
+        prev = load_json_dict(guard_path, {})
+        if prev.get("sig") == sig and prev.get("tree_fp") == tree_fp:
+            streak = int(prev.get("streak", 1)) + 1
+        else:
+            streak = 1
+        try:
+            atomic_write_json(guard_path, {"action": action, "sig": sig, "tree_fp": tree_fp, "streak": streak, "updated_at": time.time()})
+        except OSError:
+            pass
+        if streak >= 3:
+            warning = (
+                f"[NO_CHANGE_LOOP_DETECTED] Action `{action}` has failed {streak} consecutive times "
+                f"with ZERO file changes in the worktree (fingerprint `{tree_fp}`).\n"
+                "STOP retrying blindly: verify your edits actually saved to the intended worktree path "
+                "and inspect the root cause before invoking this action again.\n\n"
+            )
+            if not body.startswith("[NO_CHANGE_LOOP_DETECTED]"):
+                body = warning + body
+        return rc, body
+
     def execute_payload(self, req_id: str, payload: dict) -> tuple[int, str]:
         try:
             with operation_lease(self.state_root, str(payload.get('action', 'unknown'))):
-                return self._execute_payload(req_id, payload)
+                rc, body = self._execute_payload(req_id, payload)
+                return self._apply_no_change_loop_guard(payload, rc, body)
         except ActivityError as exc:
             return 75, f"MAINTENANCE_BUSY: {exc}"
 

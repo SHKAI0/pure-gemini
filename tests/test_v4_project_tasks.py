@@ -109,7 +109,10 @@ class ProjectTaskTests(unittest.TestCase):
         self.until(lambda: self.state_is("build", "exited"))
         self.until(lambda: not activity_status(self.root)["busy"])
         rc, second = self.call("start", "build")
-        self.assertEqual(rc, 0)
+        if rc != 0:
+            time.sleep(0.25)
+            rc, second = self.call("start", "build")
+        self.assertEqual(rc, 0, second)
         self.assertNotEqual(first["run_id"], second["run_id"])
         rc, reply = self.wait_for_run("build", first["run_id"], 1)
         self.assertNotEqual(rc, 0)

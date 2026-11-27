@@ -1,0 +1,163 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v4.8.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Gate (Ubuntu + Windows Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: |
+          git config --global user.name "CI Release"
+          git config --global user.email "ci@users.noreply.github.com"
+          PYTHONWARNINGS=error python3 -m unittest discover -s tests -q
+
+  build-macos:
+    name: Build macOS App (${{ matrix.arch }})
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+            pbs_arch: aarch64-apple-darwin
+          - os: macos-15-intel
+            arch: x86_64
+            pbs_arch: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Fetch clean relocatable python-build-standalone (${{ matrix.pbs_arch }})
+        env:
+          PBS_ARCH: ${{ matrix.pbs_arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pbs
+          ASSET_URL=$(python3 - <<'PY'
+          import json, os, urllib.request
+          arch = os.environ["PBS_ARCH"]
+          req = urllib.request.Request(
+              "https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest",
+              headers={"User-Agent": "PureGemini-Release-CI"},
+          )
+          data = json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8"))
+          for a in data.get("assets", []):
+              n = a.get("name", "")
+              if n.startswith("cpython-3.13.") and f"-{arch}-install_only_stripped.tar.gz" in n:
+                  print(a["browser_download_url"])
+                  break
+          else:
+              raise SystemExit(f"No python-build-standalone 3.13 asset found for {arch}")
+          PY
+          )
+          curl -fsSL "$ASSET_URL" -o /tmp/pbs/python.tar.gz
+          tar -xzf /tmp/pbs/python.tar.gz -C /tmp/pbs
+
+      - name: Build PureGemini.app & package ZIP
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/app_out dist_stage
+          python3 scripts/build_macos_app.py \
+            --python-runtime /tmp/pbs/python \
+            --output /tmp/app_out/PureGemini.app
+          python3 scripts/package_release.py \
+            --output-dir dist_stage \
+            --app /tmp/app_out/PureGemini.app
+          ls -lh dist_stage/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dist-${{ matrix.arch }}
+          path: dist_stage/PureGemini-*-macos-${{ matrix.arch }}.zip
+
+  publish:
+    name: Publish Multi-Arch GitHub Release
+    needs: build-macos
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: downloaded_artifacts
+
+      - name: Assemble unified multi-arch manifest, skill ZIP & SHA256SUMS
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p release_dist
+          cp downloaded_artifacts/macos-dist-*/*.zip release_dist/
+          python3 scripts/package_release.py --output-dir release_dist
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re
+          import ag_v4_lib
+          from ag_v4_lib import release_feed
+
+          out = pathlib.Path("release_dist")
+          ver = ag_v4_lib.__version__
+          tag = os.environ["RELEASE_TAG"]
+          releases = []
+          zips = sorted(out.glob("*.zip"))
+          sums = []
+          for zp in zips:
+              digest = hashlib.sha256(zp.read_bytes()).hexdigest()
+              sums.append(f"{digest}  {zp.name}")
+              m = re.match(r"^PureGemini-[^-]+-macos-(arm64|x86_64)\.zip$", zp.name)
+              if m:
+                  releases.append({
+                      "version": ver,
+                      "channel": "stable",
+                      "platform": "darwin",
+                      "arch": m.group(1),
+                      "required_capabilities": [],
+                      "url": f"{release_feed._DOWNLOAD}{tag}/{zp.name}",
+                      "sha256": digest,
+                  })
+          manifest = {"schema": 1, "releases": releases}
+          (out / release_feed._MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          (out / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
+          print(json.dumps(manifest, indent=2))
+          PY
+          ls -lh release_dist/
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release_dist/* --clobber
+          else
+            gh release create "$RELEASE_TAG" release_dist/* \
+              --title "Pure-Gemini ${RELEASE_TAG}" \
+              --generate-notes \
+              --latest
+          fi

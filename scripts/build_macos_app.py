@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -104,6 +105,21 @@ def _copy_agent_browser(executable: Path, license_file: Path | None, resources: 
     return _dependency_version(binary, "agent-browser")
 
 
+def _bundle_default_skill_zip(source: Path, resources: Path) -> None:
+    """Bundle `skills/pure-gemini-v4` into Resources/skills/pure-gemini-v4-skill.zip for 1-click Gemini onboarding."""
+    skill_dir = source / "skills" / "pure-gemini-v4"
+    if not (skill_dir / "SKILL.md").is_file():
+        return
+    out_zip = resources / "skills" / "pure-gemini-v4-skill.zip"
+    out_zip.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(skill_dir.rglob("*")):
+            if path.is_dir() or path.name in IGNORED_NAMES or "__pycache__" in path.parts:
+                continue
+            arcname = f"{skill_dir.name}/{path.relative_to(skill_dir).as_posix()}"
+            zf.write(path, arcname=arcname)
+
+
 def build_app(
     python_runtime: Path,
     output: Path,
@@ -138,7 +154,9 @@ def build_app(
         (resources / "licenses").mkdir()
         shutil.copyfile(PROJECT_ROOT / "LICENSE", resources / "licenses" / "PureGemini.txt")
         python = _copy_python_runtime(python_runtime, resources / "runtime" / "python")
-        _copy_app_source(source_root.resolve(strict=True), resources / "runtime" / "app")
+        resolved_source = source_root.resolve(strict=True)
+        _copy_app_source(resolved_source, resources / "runtime" / "app")
+        _bundle_default_skill_zip(resolved_source, resources)
         shutil.copyfile(NATIVE_SOURCE / "Info.plist", contents / "Info.plist")
         release = {
             "version": metadata["CFBundleShortVersionString"],

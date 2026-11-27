@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.8.0 — No-Change Retry Loop Breaker, 2-Click Gemini Onboarding, Windows Tray Companion & Automated Dual-Arch Cloud Releases (2026-11-27)
+
+- **No-Change Retry Loop Circuit Breaker (`[NO_CHANGE_LOOP_DETECTED]`)**: Tracks `(action, payload_signature, worktree_fingerprint)` across consecutive failing executions in `V4Runner` (`ag_v4_lib/runner_v4.py`). When an AI agent blindly retries the exact same failing verification/task 3+ times with zero worktree file changes, the harness injects an unmistakable diagnostic alert instructing the agent to verify its edit actually saved before retrying.
+- **2-Click Gemini Desktop Onboarding (macOS `.app` Bundled Skill ZIP + Finder Reveal)**: `scripts/build_macos_app.py` bundles `skills/pure-gemini-v4` directly into `PureGemini.app/Contents/Resources/skills/pure-gemini-v4-skill.zip`, and `desktop/macos/PureGemini.swift` adds one-click menu-bar buttons (`📦 导出核心技能包` & `📂 打开工作区目录`) for instant drag-and-drop into Gemini Desktop's Skills Manager & Connected Folders.
+- **Windows Lightweight System Tray Companion (`scripts/windows_tray.ps1`)**: Adds a zero-dependency PowerShell `.NET NotifyIcon` tray app giving Windows users 1-click access to Web Dashboard, Plan Mode lock/30m timed unlock, multi-project resume prompts, Skill ZIP export, and `ag-workspaces` Explorer.
+- **Cloud-Native Dual-Arch GitHub Release Pipeline (`.github/workflows/release.yml`)**: Automatically runs tests and builds reproducible `arm64` (Apple Silicon) + `x86_64` (Intel) macOS `.app` ZIPs using clean upstream `python-build-standalone`, emitting a unified multi-arch `pure-gemini-desktop-manifest.json`, `pure-gemini-v4-skill-v<ver>.zip`, and `SHA256SUMS` on every `v*` tag push.
+- **Cross-Platform Hardening**: Handles global/system `git-lfs` checkout filters cleanly (`ag_v4_lib/project_entry.py`), skips unreadable sibling OS directories (`ag_v4_lib/harness_control.py`, `ag_v4_lib/supervisor.py`), extends Windows headless Chrome cold-start timeout (`ag_v4_lib/ui_probe.py`), and adds Mermaid architecture & comparison docs in `README.md` / `README_EN.md`.
+
 ## 4.7.1 — eliminate kqueue `.git/index` self-trigger spin loop & auto-sleep idle slot daemons (2026-11-27)
 
 - **Fix High-CPU `kqueue` Self-Trigger Feedback Loop**: Pass `--no-optional-locks` + `GIT_OPTIONAL_LOCKS=0` in `parse_porcelain_z` and read-only `sh_git` queries (`ag_v4_lib/git_ops.py`) so read-only status checks never rewrite `.git/index` or trigger endless `KQ_NOTE_RENAME` wakeups on dirty worktrees.

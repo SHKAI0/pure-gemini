@@ -591,6 +591,10 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         let setup = menu.addItem(withTitle: "接入设置…", action: #selector(showSetup), keyEquivalent: "")
         setup.target = self
         setupMenuItem = setup
+        let exportSkill = menu.addItem(withTitle: "📦 导出核心技能包（上传 Gemini Skills）", action: #selector(exportSkillZipToDesktop), keyEquivalent: "")
+        exportSkill.target = self
+        let revealWs = menu.addItem(withTitle: "📂 打开工作区目录（挂进 Connected Folders）", action: #selector(revealWorkspacesInFinder), keyEquivalent: "")
+        revealWs.target = self
         menu.addItem(.separator())
         let planToggle = menu.addItem(withTitle: "🔒 只读讨论锁（按项目 / 限时放行）", action: nil, keyEquivalent: "")
         planToggle.submenu = planSubmenu
@@ -670,6 +674,34 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
 
     @objc private func quitCompanion() {
         NSApp.terminate(nil)
+    }
+
+    @objc private func exportSkillZipToDesktop() {
+        guard let bundled = Bundle.main.resourceURL?.appendingPathComponent("skills/pure-gemini-v4-skill.zip"),
+              FileManager.default.fileExists(atPath: bundled.path) else {
+            let alert = NSAlert()
+            alert.messageText = "未找到内置技能包"
+            alert.informativeText = "可从 GitHub Releases 下载 pure-gemini-v4-skill-v4.8.0.zip 并上传至 Gemini Desktop 的 Skills Manager。"
+            alert.runModal()
+            return
+        }
+        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
+        let dest = desktop.appendingPathComponent("pure-gemini-v4-skill.zip")
+        do {
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
+            }
+            try FileManager.default.copyItem(at: bundled, to: dest)
+            NSWorkspace.shared.activateFileViewerSelecting([dest])
+        } catch {
+            NSWorkspace.shared.activateFileViewerSelecting([bundled])
+        }
+    }
+
+    @objc private func revealWorkspacesInFinder() {
+        let ws = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("ag-workspaces")
+        try? FileManager.default.createDirectory(at: ws, withIntermediateDirectories: true)
+        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: ws.path)
     }
 
     @objc private func showWindow() {

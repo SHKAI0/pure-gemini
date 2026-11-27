@@ -1,12 +1,26 @@
-# Pure-Gemini (V4.7.1)
+# Pure-Gemini (V4.8.0)
 
 [![CI](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml/badge.svg)](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SHKAI0/pure-gemini)](https://github.com/SHKAI0/pure-gemini/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
-**为 Gemini Desktop、Claude Code、Antigravity、Cursor 与 Codex 打造的确定性本地工程护栏 + 默认内置研发工作流套件**
+**为 Gemini Desktop、Claude Code、Antigravity、Cursor 与 Codex 打造的操作系统级确定性工程护栏 + 内置研发工作流套件**
+
+> `obra/superpowers` 解决了“**怎么教 AI 守纪律**”，Pure-Gemini 解决的是“**当 AI 忍不住打破纪律时，用操作系统、Git 和熔断器把它物理拦住**”。两者天然互补，且 Pure-Gemini 开箱自带默认核心研发技能包。
 
 [English README](./README_EN.md) | [下载最新版 (Releases)](https://github.com/SHKAI0/pure-gemini/releases/latest) | [架构规范 (ARCHITECTURE.md)](./ARCHITECTURE.md) | [安全与威胁边界 (SECURITY.md)](./SECURITY.md) | [更新日志 (CHANGELOG.md)](./CHANGELOG.md) | [默认核心技能 (skills/pure-gemini-v4)](./skills/pure-gemini-v4/SKILL.md)
+
+```mermaid
+flowchart LR
+    A["AI 编程助手<br/>Gemini App / Claude Code<br/>Antigravity / Cursor / Codex"]
+    B["Pure-Gemini 硬护栏底座<br/>🔒 内核只读锁 · 🌐 浏览器写门禁<br/>📸 APFS/Git 秒级撤销 · 🔑 0o600 密钥箱<br/>🛑 无改动空转熔断 · 👁️ 本机独立盲审"]
+    C["受隔离工作区<br/>~/ag-workspaces<br/>(Git Worktree / 纳管目录)"]
+    D["双个人浏览器 CDP 桥<br/>Chrome + Chrome Beta<br/>(按 session 隔离标签页)"]
+
+    A <-->|"MCP (28 工具) / CLI / Connected Folders"| B
+    B <-->|"只读锁 + 改前快照 + 干净归档提交"| C
+    B <-->|"单连接多路复用 / 零重复弹窗"| D
+```
 
 ---
 
@@ -35,8 +49,11 @@ AI 编程助手在真实工程里最常见的 5 个翻车点，单靠写 Prompt 
 
 ---
 
-## 核心特性一览（V4.7.1）
+## 核心特性一览（V4.8.0）
 
+- **无改动空转熔断器（`[NO_CHANGE_LOOP_DETECTED]`）**：自动追踪工作树文件指纹与失败请求签名；一旦 AI 在未落盘任何代码改动的情况下连续重试失败 ≥3 次，底座立即亮红灯熔断并提醒模型回读核实目标文件，杜绝烧额度空转。
+- **Gemini App 两步零阻力接入**：macOS `PureGemini.app` 内置打包好的 `pure-gemini-v4-skill.zip`，菜单栏一键「📦 导出核心技能包」和「📂 打开工作区目录」，直接拖进 Gemini Desktop 的 Skills Manager 与 Connected Folders。
+- **Windows 轻量系统托盘伴侣**：新增零依赖 [scripts/windows_tray.ps1](./scripts/windows_tray.ps1)（.NET `NotifyIcon`），Windows 用户也可右键一键开关 Plan Mode、打开 Web 控制台、导出技能包与复制续接口令。
 - **全隔离工作区与非 Git 目录纳管**：
   - Git 项目自动创建独立 `git worktree` 槽位（绝不碰人类主工作区）；
   - 任意非 Git 普通文件夹支持就地纳管或无软链 APFS 克隆进 `~/ag-workspaces`，改完一键安全回写原目录（自动备份）。
@@ -60,36 +77,38 @@ AI 编程助手在真实工程里最常见的 5 个翻车点，单靠写 Prompt 
 
 | 平台 | 支持能力 | 安装方式 |
 |---|---|---|
-| **macOS（Apple Silicon arm64）** | 全量核心引擎 + 原生 Swift 菜单栏 App + Seatbelt 沙箱 + `kqueue` + Chrome CDP 复用 | [Releases 下载 `.app` 压缩包](https://github.com/SHKAI0/pure-gemini/releases/latest) 或 `scripts/install_local.sh` |
-| **macOS（Intel x86_64）** | 全量核心引擎 + CLI + Web 控制台 + MCP（可本地运行 `build_macos_app.py` 自建 App） | `scripts/install_local.sh` |
-| **Windows 10 / 11** | 全量核心引擎 + NTFS Junction 工作区 + Chrome/Edge 复用 + Web 控制台 + MCP（**无 `.exe` 菜单栏托盘外壳**） | PowerShell 一键安装 `scripts/install_windows.ps1` |
+| **macOS（Apple Silicon & Intel）** | 全量核心引擎 + 原生 Swift 菜单栏 App（内置技能包一键导出）+ Seatbelt 沙箱 + `kqueue` + Chrome CDP 复用 | [Releases 下载 `arm64`/`x86_64` `.app`](https://github.com/SHKAI0/pure-gemini/releases/latest) 或 `scripts/install_local.sh` |
+| **Windows 10 / 11** | 全量核心引擎 + 轻量系统托盘（`windows_tray.ps1`）+ NTFS Junction 工作区 + Chrome/Edge 复用 + Web 控制台 + MCP | PowerShell 一键安装 `scripts/install_windows.ps1` |
 | **Linux** | 全量核心引擎 + Docker 隔离 + Web 控制台 + MCP + CLI | `scripts/install_local.sh` |
 
 ---
 
 ## 3 步快速上手
 
-### 方式 A：Gemini Desktop + macOS 原生菜单栏助手（Apple Silicon 推荐）
+### 方式 A：Gemini Desktop + macOS 原生菜单栏助手（推荐）
 
-1. **安装 macOS 助手（Apple Silicon arm64）**：
-   - 从 [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest) 下载 `PureGemini-4.7.1-macos-arm64.zip`；
+1. **安装 macOS 助手（支持 Apple Silicon `arm64` 与 Intel `x86_64`）**：
+   - 从 [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest) 下载对应架构的 `PureGemini-4.8.0-macos-<arch>.zip`；
    - 解压后因开源包未做付费公证，执行一次 `xattr -dr com.apple.quarantine PureGemini.app` 后打开，点击「安装」并运行「诊断」。
-2. **上传默认核心技能包**：
-   - 在 Gemini Desktop 左侧 **Skills Manager** 上传 Releases 里的 **`pure-gemini-v4-skill-v4.7.1.zip`**（单包已内置协议 + 头脑风暴 / 系统性排错 / 验收盲审全套工作流）；
-   - 在 Gemini Tasks 的 **Connected Folders** 挂载 `~/ag-workspaces`。
+2. **两步对接 Gemini App**：
+   - 点菜单栏 **「📦 导出核心技能包（上传 Gemini Skills）」**，把桌面自动弹出的 `pure-gemini-v4-skill.zip` 拖进 Gemini Desktop 的 **Skills Manager**；
+   - 点菜单栏 **「📂 打开工作区目录」**，在 Gemini Tasks 的 **Connected Folders** 挂载 `~/ag-workspaces`（请勿挂载整个家目录）。
 3. **开始使用**：
    - 点击菜单栏「进入项目…」或「纳管普通目录…」，再点「📋 复制续接口令 ▸」粘贴到 Gemini 即可开干；
    - 讨论方案前点「🔒 只读讨论锁 ▸」锁住目标项目，拍板后点「⏳ 放行 30 分钟」自动打快照并执行。
 
-### 方式 B：Windows 用户（PowerShell + Web 控制台 + MCP）
+### 方式 B：Windows 用户（PowerShell + 轻量托盘 + Web 控制台 + MCP）
 
 ```powershell
 git clone https://github.com/SHKAI0/pure-gemini.git
 cd pure-gemini
 powershell -ExecutionPolicy Bypass -File scripts/install_windows.ps1
+
+# 启动零依赖 Windows 系统托盘伴侣（右键开关 Plan Mode / 打开 Web 控制台 / 导出技能包）
+powershell -ExecutionPolicy Bypass -WindowStyle Hidden -File scripts/windows_tray.ps1
 ```
 
-安装完成后即可通过同步 CLI、MCP Server 或本地 Web 控制台管理工作区；配合 Gemini Desktop 时同样上传 **`pure-gemini-v4-skill-v4.7.1.zip`** 并挂载 `~/ag-workspaces`。
+配合 Gemini Desktop 时，右键托盘点 **Export Core Skill ZIP to Desktop** 上传技能包，并将 `~/ag-workspaces` 挂进 Connected Folders 即可。
 
 ### 方式 C：Claude Code / Antigravity / Cursor / Codex（原生 MCP + 插件）
 
