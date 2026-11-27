@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import pathlib
 import re
+import subprocess
 import threading
 import typing
 
@@ -93,10 +94,31 @@ def _vault_file(state_root: pathlib.Path, scope: str) -> pathlib.Path:
     vault_dir = st_root / "_secrets"
     ensure_safe_ctl_path(st_root, vault_dir)
     vault_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(vault_dir, 0o700)
-    except OSError:
-        pass
+    if os.name == "nt":
+        try:
+            who = subprocess.run(["whoami"], capture_output=True, text=True, timeout=5)
+            user_id = (who.stdout or "").strip()
+            if user_id:
+                subprocess.run(
+                    [
+                        "icacls",
+                        str(vault_dir),
+                        "/inheritance:r",
+                        "/grant:r",
+                        f"{user_id}:(OI)(CI)F",
+                        "*S-1-5-18:(OI)(CI)F",
+                        "*S-1-5-32-544:(OI)(CI)F",
+                    ],
+                    capture_output=True,
+                    timeout=10,
+                )
+        except OSError:
+            pass
+    else:
+        try:
+            os.chmod(vault_dir, 0o700)
+        except OSError:
+            pass
     fpath = vault_dir / f"{_normalize_scope(scope)}.env"
     ensure_safe_ctl_path(vault_dir, fpath)
     return fpath

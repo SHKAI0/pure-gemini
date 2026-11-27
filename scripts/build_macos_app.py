@@ -189,7 +189,10 @@ def main() -> int:
     parser.add_argument("--source-root", type=Path, default=PROJECT_ROOT, help="Root of the Python app source tree")
     parser.add_argument("--agent-browser-bin", type=Path, help="Optional standalone agent-browser executable")
     parser.add_argument("--agent-browser-license", type=Path, help="License file, defaults to LICENSE above the binary directory")
+    parser.add_argument("--require-agent-browser", action="store_true", help="Fail closed if --agent-browser-bin is omitted")
     args = parser.parse_args()
+    if args.require_agent_browser and args.agent_browser_bin is None:
+        parser.exit(1, "Build failed: --require-agent-browser requires --agent-browser-bin\n")
     try:
         build_app(args.python_runtime, args.output, args.source_root, args.agent_browser_bin, args.agent_browser_license)
     except (ValueError, OSError, subprocess.SubprocessError) as error:

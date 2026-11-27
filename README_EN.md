@@ -1,4 +1,4 @@
-# Pure-Gemini (V4.8.0)
+# Pure-Gemini (V4.8.1)
 
 [![CI](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml/badge.svg)](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SHKAI0/pure-gemini)](https://github.com/SHKAI0/pure-gemini/releases/latest)
@@ -49,7 +49,7 @@ Prompt rules alone cannot stop the 5 most common failure modes of autonomous AI 
 
 ---
 
-## Key Capabilities (V4.8.0)
+## Key Capabilities (V4.8.1)
 
 - **No-Change Retry Loop Circuit Breaker (`[NO_CHANGE_LOOP_DETECTED]`)**: Fingerprints worktree file edits on every failing verification/task; if an agent blindly retries the exact same failing call 3+ times with zero file edits, Pure-Gemini breaks the loop with an unmistakable diagnostic alert.
 - **2-Click Gemini Desktop Onboarding**: `PureGemini.app` bundles `pure-gemini-v4-skill.zip` inside the app and adds one-click menu-bar buttons to export the Skill ZIP to Desktop and open `~/ag-workspaces` in Finder.
@@ -74,7 +74,7 @@ Prompt rules alone cannot stop the 5 most common failure modes of autonomous AI 
 | Platform | Capabilities | Installation |
 |---|---|---|
 | **macOS (Apple Silicon & Intel)** | Full core engine + Native Swift Menu-Bar App (bundled Skill ZIP export) + Seatbelt + `kqueue` + Chrome CDP reuse | [Download `arm64`/`x86_64` `.app` ZIP](https://github.com/SHKAI0/pure-gemini/releases/latest) or `scripts/install_local.sh` |
-| **Windows 10 / 11** | Full core engine + Lightweight System Tray (`windows_tray.ps1`) + NTFS Junction workspaces + Chrome/Edge reuse + Web Dashboard + MCP | `powershell -ExecutionPolicy Bypass -File scripts/install_windows.ps1` |
+| **Windows 10 / 11** | Full core engine + Lightweight System Tray (`windows_tray.ps1`) + NTFS Junction workspaces + NTFS ACL Secret Vault + Chrome/Edge reuse + Web Dashboard + MCP *(Note: Windows Plan Mode uses file read-only + supervisor gate rather than directory deny ACL)* | `powershell -ExecutionPolicy Bypass -File scripts/install_windows.ps1` |
 | **Linux** | Full core engine + Docker isolation + Web Dashboard + MCP + CLI | `scripts/install_local.sh` |
 
 ---
@@ -83,7 +83,7 @@ Prompt rules alone cannot stop the 5 most common failure modes of autonomous AI 
 
 ### Option A: Gemini Desktop + macOS Menu-Bar Companion
 
-1. Download `PureGemini-4.8.0-macos-<arch>.zip` (`arm64` or `x86_64`) from [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest). Because this open-source build is ad-hoc signed, run `xattr -dr com.apple.quarantine PureGemini.app` once before opening, then click **Install** → **Doctor**.
+1. Download `PureGemini-4.8.1-macos-<arch>.zip` (`arm64` or `x86_64`, bundling Python 3.13 + `agent-browser` + Core Skill ZIP) from [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest). Because this open-source build is ad-hoc signed, run `xattr -dr com.apple.quarantine PureGemini.app` once before opening, then click **Install** → **Doctor**.
 2. Click **📦 Export Skill ZIP** in the menu bar and drag `pure-gemini-v4-skill.zip` into Gemini Desktop's **Skills Manager**; click **📂 Open ag-workspaces** and connect `~/ag-workspaces` in **Connected Folders**.
 3. Open a project from the menu bar, copy its per-project resume prompt, and toggle per-project Plan Mode / 30-minute timed unlocks as needed.
 

@@ -4,20 +4,87 @@
 
 param(
     [string]$WorkspacesRoot = (Join-Path $env:USERPROFILE "ag-workspaces"),
-    [string]$StateRoot = (Join-Path $env:USERPROFILE "ag-runner-state")
+    [string]$StateRoot = (Join-Path $env:USERPROFILE "ag-runner-state"),
+    [int]$DashboardPort = 8765,
+    [switch]$DryRun
 )
 
 $ErrorActionPreference = "Stop"
+
+# Clipboard & WinForms require STA apartment (PowerShell 7 defaults to MTA on some hosts).
+if (-not $DryRun -and [System.Threading.Thread]::CurrentThread.ApartmentState -ne "STA") {
+    $shellExe = (Get-Process -Id $PID).Path
+    $relaunch = @("-STA", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath,
+                  "-WorkspacesRoot", $WorkspacesRoot, "-StateRoot", $StateRoot, "-DashboardPort", "$DashboardPort")
+    Start-Process $shellExe -ArgumentList $relaunch -WindowStyle Hidden
+    exit 0
+}
+
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$UserHome = $env:USERPROFILE
+
+function Resolve-PureGeminiPython {
+    foreach ($candidate in @("python", "python3", "py")) {
+        $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source -notmatch "WindowsApps") {
+            if ($candidate -eq "py") {
+                return @{ Exe = $cmd.Source; Prefix = @("-3", "-B") }
+            }
+            return @{ Exe = $cmd.Source; Prefix = @("-B") }
+        }
+    }
+    return $null
+}
+
+function Resolve-SupervisorScript {
+    $installed = Join-Path $UserHome "pure_gemini_supervisor.py"
+    if (Test-Path $installed) { return $installed }
+    return (Join-Path $RepoRoot "pure_gemini_supervisor.py")
+}
+
+function Get-PureGeminiTrayCommands {
+    param($PyInfo, [string]$SupScript)
+    $supDir = Split-Path -Parent $SupScript
+    $pkgScript = Join-Path $RepoRoot "scripts\package_release.py"
+    return @{
+        python_exe   = $PyInfo.Exe
+        python_prefix = $PyInfo.Prefix
+        supervisor_script = $SupScript
+        dashboard_cwd = $supDir
+        dashboard_args = @($PyInfo.Prefix + @("-m", "ag_v4_lib.dashboard", "--port", "$DashboardPort", "--workspaces-root", $WorkspacesRoot, "--state-root", $StateRoot))
+        dashboard_url  = "http://127.0.0.1:$DashboardPort"
+        plan_lock_args = @($PyInfo.Prefix + @($SupScript, "call", "--workspaces-root", $WorkspacesRoot, "--state-root", $StateRoot, "--action", "plan_lock"))
+        plan_unlock_30m_args = @($PyInfo.Prefix + @($SupScript, "call", "--workspaces-root", $WorkspacesRoot, "--state-root", $StateRoot, "--action", "plan_unlock", "--payload", '{"ttl_minutes": 30}'))
+        skill_export_args = @($PyInfo.Prefix + @($pkgScript, "--output-dir", ([Environment]::GetFolderPath("Desktop")), "--skill-only"))
+    }
+}
+
+$PyInfo = Resolve-PureGeminiPython
+if ($null -eq $PyInfo) {
+    $errMsg = "Python 3.9+ was not found outside WindowsApps. Install Python from python.org or winget first."
+    if ($DryRun) {
+        Write-Error $errMsg
+        exit 1
+    }
+    Add-Type -AssemblyName System.Windows.Forms
+    [System.Windows.Forms.MessageBox]::Show($errMsg, "Pure-Gemini", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+    exit 1
+}
+
+$SupScript = Resolve-SupervisorScript
+$Cmds = Get-PureGeminiTrayCommands -PyInfo $PyInfo -SupScript $SupScript
+
+if ($DryRun) {
+    $Cmds | ConvertTo-Json -Depth 4
+    exit 0
+}
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$PythonCmd = if (Get-Command py -ErrorAction SilentlyContinue) { "py" } elseif (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { "python3" }
-
-function Invoke-PGSupervisor {
-    param([string[]]$CliArgs)
-    $fullArgs = @("-B", (Join-Path $RepoRoot "pure_gemini_supervisor.py"), "call", "--workspaces-root", $WorkspacesRoot, "--state-root", $StateRoot) + $CliArgs
-    $out = & $PythonCmd @fullArgs 2>&1
+function Invoke-PGArgs {
+    param([string[]]$ArgList)
+    $out = & $PyInfo.Exe @ArgList 2>&1
     return ($out | Out-String).Trim()
 }
 
@@ -30,20 +97,22 @@ $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
 $itemDash = $menu.Items.Add("Open Web Dashboard")
 $itemDash.Add_Click({
-    Start-Process $PythonCmd -ArgumentList @("-B", "-m", "ag_v4_lib.dashboard", "--workspaces-root", $WorkspacesRoot, "--state-root", $StateRoot, "--open") -WindowStyle Hidden
+    Start-Process $PyInfo.Exe -ArgumentList $Cmds.dashboard_args -WorkingDirectory $Cmds.dashboard_cwd -WindowStyle Hidden
+    Start-Sleep -Milliseconds 600
+    Start-Process $Cmds.dashboard_url
 })
 
 $menu.Items.Add("-") | Out-Null
 
 $itemLock = $menu.Items.Add("Lock All Active Projects (Plan Mode)")
 $itemLock.Add_Click({
-    $msg = Invoke-PGSupervisor @("--action", "plan_lock")
+    $msg = Invoke-PGArgs $Cmds.plan_lock_args
     $tray.ShowBalloonTip(3000, "Pure-Gemini Plan Mode", $msg, [System.Windows.Forms.ToolTipIcon]::Info)
 })
 
 $itemUnlock = $menu.Items.Add("Unlock All Projects (30m Timed Window)")
 $itemUnlock.Add_Click({
-    $msg = Invoke-PGSupervisor @("--action", "plan_unlock", "--ttl-minutes", "30")
+    $msg = Invoke-PGArgs $Cmds.plan_unlock_30m_args
     $tray.ShowBalloonTip(3000, "Pure-Gemini Plan Mode", $msg, [System.Windows.Forms.ToolTipIcon]::Info)
 })
 
@@ -61,7 +130,7 @@ $menu.Items.Add("-") | Out-Null
 $itemSkill = $menu.Items.Add("Export Core Skill ZIP to Desktop")
 $itemSkill.Add_Click({
     $desktop = [Environment]::GetFolderPath("Desktop")
-    & $PythonCmd "-B" (Join-Path $RepoRoot "scripts\package_release.py") "--output-dir" $desktop | Out-Null
+    Invoke-PGArgs $Cmds.skill_export_args | Out-Null
     Start-Process explorer.exe $desktop
 })
 

@@ -679,9 +679,10 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     @objc private func exportSkillZipToDesktop() {
         guard let bundled = Bundle.main.resourceURL?.appendingPathComponent("skills/pure-gemini-v4-skill.zip"),
               FileManager.default.fileExists(atPath: bundled.path) else {
+            let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "latest"
             let alert = NSAlert()
             alert.messageText = "未找到内置技能包"
-            alert.informativeText = "可从 GitHub Releases 下载 pure-gemini-v4-skill-v4.8.0.zip 并上传至 Gemini Desktop 的 Skills Manager。"
+            alert.informativeText = "可从 GitHub Releases 下载 pure-gemini-v4-skill-v\(ver).zip 并上传至 Gemini Desktop 的 Skills Manager。"
             alert.runModal()
             return
         }

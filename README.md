@@ -1,4 +1,4 @@
-# Pure-Gemini (V4.8.0)
+# Pure-Gemini (V4.8.1)
 
 [![CI](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml/badge.svg)](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SHKAI0/pure-gemini)](https://github.com/SHKAI0/pure-gemini/releases/latest)
@@ -49,7 +49,7 @@ AI 编程助手在真实工程里最常见的 5 个翻车点，单靠写 Prompt 
 
 ---
 
-## 核心特性一览（V4.8.0）
+## 核心特性一览（V4.8.1）
 
 - **无改动空转熔断器（`[NO_CHANGE_LOOP_DETECTED]`）**：自动追踪工作树文件指纹与失败请求签名；一旦 AI 在未落盘任何代码改动的情况下连续重试失败 ≥3 次，底座立即亮红灯熔断并提醒模型回读核实目标文件，杜绝烧额度空转。
 - **Gemini App 两步零阻力接入**：macOS `PureGemini.app` 内置打包好的 `pure-gemini-v4-skill.zip`，菜单栏一键「📦 导出核心技能包」和「📂 打开工作区目录」，直接拖进 Gemini Desktop 的 Skills Manager 与 Connected Folders。
@@ -78,7 +78,7 @@ AI 编程助手在真实工程里最常见的 5 个翻车点，单靠写 Prompt 
 | 平台 | 支持能力 | 安装方式 |
 |---|---|---|
 | **macOS（Apple Silicon & Intel）** | 全量核心引擎 + 原生 Swift 菜单栏 App（内置技能包一键导出）+ Seatbelt 沙箱 + `kqueue` + Chrome CDP 复用 | [Releases 下载 `arm64`/`x86_64` `.app`](https://github.com/SHKAI0/pure-gemini/releases/latest) 或 `scripts/install_local.sh` |
-| **Windows 10 / 11** | 全量核心引擎 + 轻量系统托盘（`windows_tray.ps1`）+ NTFS Junction 工作区 + Chrome/Edge 复用 + Web 控制台 + MCP | PowerShell 一键安装 `scripts/install_windows.ps1` |
+| **Windows 10 / 11** | 全量核心引擎 + 轻量系统托盘（`windows_tray.ps1`）+ NTFS Junction 工作区 + NTFS ACL 密钥保险箱 + Chrome/Edge 复用 + Web 控制台 + MCP（注：Windows 只读讨论锁采用文件只读位 + 总控门禁，不做高风险目录拒绝写 ACL） | PowerShell 一键安装 `scripts/install_windows.ps1` |
 | **Linux** | 全量核心引擎 + Docker 隔离 + Web 控制台 + MCP + CLI | `scripts/install_local.sh` |
 
 ---
@@ -88,7 +88,7 @@ AI 编程助手在真实工程里最常见的 5 个翻车点，单靠写 Prompt 
 ### 方式 A：Gemini Desktop + macOS 原生菜单栏助手（推荐）
 
 1. **安装 macOS 助手（支持 Apple Silicon `arm64` 与 Intel `x86_64`）**：
-   - 从 [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest) 下载对应架构的 `PureGemini-4.8.0-macos-<arch>.zip`；
+   - 从 [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest) 下载对应架构的 `PureGemini-4.8.1-macos-<arch>.zip`（已内置 Python 3.13 + `agent-browser` + 核心技能包）；
    - 解压后因开源包未做付费公证，执行一次 `xattr -dr com.apple.quarantine PureGemini.app` 后打开，点击「安装」并运行「诊断」。
 2. **两步对接 Gemini App**：
    - 点菜单栏 **「📦 导出核心技能包（上传 Gemini Skills）」**，把桌面自动弹出的 `pure-gemini-v4-skill.zip` 拖进 Gemini Desktop 的 **Skills Manager**；

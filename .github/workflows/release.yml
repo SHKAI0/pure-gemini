@@ -7,19 +7,33 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v4.8.0)"
+        description: "Release tag (e.g. v4.8.1)"
         required: true
         type: string
 
 permissions:
   contents: write
 
+env:
+  # Pinned reproducible upstream binaries & SHA-256 digests
+  PBS_TAG: "20261124"
+  PBS_PYTHON_VER: "3.13.18"
+  PBS_SHA256_ARM64: "296f0903cccda15a5c9d3d8393cd2204718aeffd9b095a00f812d75c7b1c0967"
+  PBS_SHA256_X86_64: "bb16e167ec9e38368118ce3e43ba2c7852fea2cdba16e1852555a8997747f78a"
+  AGENT_BROWSER_TAG: "v0.38.1"
+  AGENT_BROWSER_VER: "0.38.1"
+  AB_SHA256_ARM64: "2e61287259053ea964d39e77002c6a34af0e589e55ccff25e659efae7e892e0d"
+  AB_SHA256_X86_64: "9187f885f7da0a6d880ff6d2e7dea58e17bea490a1fec85bbb6a36067272ea8e"
+  AB_LICENSE_SHA256: "014bb31e83d5c2e76aea1cc6e82217346ab41362f32cb355ad0f5c10aa0aeaff"
+
 jobs:
-  verify:
-    name: Gate (Ubuntu + Windows Tests)
+  verify-ubuntu:
+    name: Gate (Ubuntu Tests)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -28,9 +42,29 @@ jobs:
           git config --global user.email "ci@users.noreply.github.com"
           PYTHONWARNINGS=error python3 -m unittest discover -s tests -q
 
+  verify-windows:
+    name: Gate (Windows Tests + Tray)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - shell: pwsh
+        run: |
+          git config --global user.name "CI Release"
+          git config --global user.email "ci@users.noreply.github.com"
+          $env:PYTHONWARNINGS = "error"
+          python -W error -m unittest tests/test_v4_windows_compat.py tests/test_v4_v480_upgrade.py tests/test_v4_release_feed.py tests/test_v4_updates.py tests/test_v4_browser_mailbox.py -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -ExecutionPolicy Bypass -File scripts\windows_tray.ps1 -DryRun | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   build-macos:
     name: Build macOS App (${{ matrix.arch }})
-    needs: verify
+    needs: [verify-ubuntu, verify-windows]
     strategy:
       fail-fast: false
       matrix:
@@ -38,56 +72,75 @@ jobs:
           - os: macos-15
             arch: arm64
             pbs_arch: aarch64-apple-darwin
+            pbs_sha256: "296f0903cccda15a5c9d3d8393cd2204718aeffd9b095a00f812d75c7b1c0967"
+            ab_asset: agent-browser-darwin-arm64
+            ab_sha256: "2e61287259053ea964d39e77002c6a34af0e589e55ccff25e659efae7e892e0d"
           - os: macos-15-intel
             arch: x86_64
             pbs_arch: x86_64-apple-darwin
+            pbs_sha256: "bb16e167ec9e38368118ce3e43ba2c7852fea2cdba16e1852555a8997747f78a"
+            ab_asset: agent-browser-darwin-x64
+            ab_sha256: "9187f885f7da0a6d880ff6d2e7dea58e17bea490a1fec85bbb6a36067272ea8e"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
 
-      - name: Fetch clean relocatable python-build-standalone (${{ matrix.pbs_arch }})
+      - name: Fetch & SHA-256 verify pinned python-build-standalone + agent-browser
         env:
           PBS_ARCH: ${{ matrix.pbs_arch }}
-          GH_TOKEN: ${{ github.token }}
+          PBS_SHA256: ${{ matrix.pbs_sha256 }}
+          AB_ASSET: ${{ matrix.ab_asset }}
+          AB_SHA256: ${{ matrix.ab_sha256 }}
         run: |
           set -euo pipefail
-          mkdir -p /tmp/pbs
-          ASSET_URL=$(python3 - <<'PY'
-          import json, os, urllib.request
-          arch = os.environ["PBS_ARCH"]
-          headers = {"User-Agent": "PureGemini-Release-CI"}
-          tok = os.environ.get("GH_TOKEN", "").strip()
-          if tok:
-              headers["Authorization"] = f"Bearer {tok}"
-          req = urllib.request.Request(
-              "https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest",
-              headers=headers,
-          )
-          data = json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8"))
-          for a in data.get("assets", []):
-              n = a.get("name", "")
-              if n.startswith("cpython-3.13.") and f"-{arch}-install_only_stripped.tar.gz" in n:
-                  print(a["browser_download_url"])
-                  break
-          else:
-              raise SystemExit(f"No python-build-standalone 3.13 asset found for {arch}")
-          PY
-          )
-          curl -fsSL "$ASSET_URL" -o /tmp/pbs/python.tar.gz
+          mkdir -p /tmp/pbs /tmp/ab
+
+          PBS_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_TAG}/cpython-${PBS_PYTHON_VER}%2B${PBS_TAG}-${PBS_ARCH}-install_only_stripped.tar.gz"
+          curl -fsSL "$PBS_URL" -o /tmp/pbs/python.tar.gz
+          echo "${PBS_SHA256}  /tmp/pbs/python.tar.gz" | shasum -a 256 -c -
           tar -xzf /tmp/pbs/python.tar.gz -C /tmp/pbs
 
-      - name: Build PureGemini.app & package ZIP
-        env:
-          ARCH: ${{ matrix.arch }}
+          AB_URL="https://github.com/vercel-labs/agent-browser/releases/download/${AGENT_BROWSER_TAG}/${AB_ASSET}"
+          curl -fsSL "$AB_URL" -o /tmp/ab/agent-browser
+          echo "${AB_SHA256}  /tmp/ab/agent-browser" | shasum -a 256 -c -
+          chmod +x /tmp/ab/agent-browser
+          if ! codesign -v /tmp/ab/agent-browser 2>/dev/null; then
+            codesign --force --sign - /tmp/ab/agent-browser
+          fi
+          /tmp/ab/agent-browser --version
+
+          LIC_URL="https://raw.githubusercontent.com/vercel-labs/agent-browser/${AGENT_BROWSER_TAG}/LICENSE"
+          curl -fsSL "$LIC_URL" -o /tmp/ab/LICENSE
+          echo "${AB_LICENSE_SHA256}  /tmp/ab/LICENSE" | shasum -a 256 -c -
+
+      - name: Build & verify PureGemini.app (${{ matrix.arch }})
         run: |
           set -euo pipefail
           mkdir -p /tmp/app_out dist_stage
           python3 scripts/build_macos_app.py \
             --python-runtime /tmp/pbs/python \
+            --agent-browser-bin /tmp/ab/agent-browser \
+            --agent-browser-license /tmp/ab/LICENSE \
+            --require-agent-browser \
             --output /tmp/app_out/PureGemini.app
+
+          # Hard post-build verification: agent-browser + license + bundled skill ZIP + release.json
+          test -x /tmp/app_out/PureGemini.app/Contents/Resources/bin/agent-browser
+          test -f /tmp/app_out/PureGemini.app/Contents/Resources/licenses/agent-browser.txt
+          test -f /tmp/app_out/PureGemini.app/Contents/Resources/skills/pure-gemini-v4-skill.zip
+          /tmp/app_out/PureGemini.app/Contents/Resources/bin/agent-browser --version | grep -F "agent-browser ${AGENT_BROWSER_VER}"
+          python3 - <<'PY'
+          import json, os, pathlib
+          rel = json.loads(pathlib.Path("/tmp/app_out/PureGemini.app/Contents/Resources/release.json").read_text(encoding="utf-8"))
+          assert rel.get("agent_browser_version") == os.environ["AGENT_BROWSER_VER"], rel
+          print("VERIFIED_RELEASE_JSON:", rel)
+          PY
+
           python3 scripts/package_release.py \
             --output-dir dist_stage \
             --app /tmp/app_out/PureGemini.app
@@ -104,6 +157,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -112,14 +167,14 @@ jobs:
         with:
           path: downloaded_artifacts
 
-      - name: Assemble unified multi-arch manifest, skill ZIP & SHA256SUMS
+      - name: Assemble unified multi-arch manifest, skill ZIP, SHA256SUMS & changelog notes
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           mkdir -p release_dist
           cp downloaded_artifacts/macos-dist-*/*.zip release_dist/
-          python3 scripts/package_release.py --output-dir release_dist
+          python3 scripts/package_release.py --output-dir release_dist --skill-only
           python3 - <<'PY'
           import hashlib, json, os, pathlib, re
           import ag_v4_lib
@@ -128,6 +183,7 @@ jobs:
           out = pathlib.Path("release_dist")
           ver = ag_v4_lib.__version__
           tag = os.environ["RELEASE_TAG"]
+          assert tag == f"v{ver}", f"Tag {tag} does not match ag_v4_lib.__version__={ver}"
           releases = []
           zips = sorted(out.glob("*.zip"))
           sums = []
@@ -145,14 +201,21 @@ jobs:
                       "url": f"{release_feed._DOWNLOAD}{tag}/{zp.name}",
                       "sha256": digest,
                   })
+          assert len(releases) == 2, f"Expected both arm64 and x86_64 bundles, got {releases}"
           manifest = {"schema": 1, "releases": releases}
           (out / release_feed._MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
           (out / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
+
+          # Extract exact section from CHANGELOG.md
+          cl = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m_sec = re.search(rf"(?ms)^## {re.escape(ver)}\b.*?(?=^## |\Z)", cl)
+          notes = m_sec.group(0).strip() if m_sec else f"## Pure-Gemini {tag}\n\nDual-arch verified release."
+          pathlib.Path("/tmp/release_notes.md").write_text(notes + "\n", encoding="utf-8")
           print(json.dumps(manifest, indent=2))
           PY
           ls -lh release_dist/
 
-      - name: Create or update GitHub Release
+      - name: Create GitHub Release (immutable tag discipline)
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -163,6 +226,6 @@ jobs:
           else
             gh release create "$RELEASE_TAG" release_dist/* \
               --title "Pure-Gemini ${RELEASE_TAG}" \
-              --generate-notes \
+              --notes-file /tmp/release_notes.md \
               --latest
           fi

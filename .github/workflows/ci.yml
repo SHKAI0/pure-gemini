@@ -179,15 +179,30 @@ jobs:
           git config --global user.name "CI Runner"
           git config --global user.email "ci@users.noreply.github.com"
 
-      - name: PowerShell installer syntax check
+      - name: PowerShell installer & tray syntax + DryRun CLI verification
         shell: pwsh
         run: |
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "scripts/install_windows.ps1"), [ref]$null, [ref]$errors) | Out-Null
-          if ($errors.Count -gt 0) {
-            $errors | ForEach-Object { Write-Error $_.Message }
-            exit 1
+          foreach ($psFile in @("scripts/install_windows.ps1", "scripts/windows_tray.ps1")) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $psFile), [ref]$null, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error "$psFile : $($_.Message)" }
+              exit 1
+            }
           }
+          $dryJson = powershell -ExecutionPolicy Bypass -File scripts\windows_tray.ps1 -DryRun
+          if ($LASTEXITCODE -ne 0) { throw "windows_tray.ps1 -DryRun failed" }
+          $trayCfg = ($dryJson -join "`n") | ConvertFrom-Json
+          if (-not $trayCfg.python_exe) { throw "DryRun missing python_exe" }
+          if (($trayCfg.plan_unlock_30m_args -join " ") -notmatch "--payload") { throw "Expected --payload in plan_unlock_30m_args" }
+          if (($trayCfg.dashboard_args -join " ") -notmatch "--port") { throw "Expected --port in dashboard_args" }
+          if (($trayCfg.skill_export_args -join " ") -notmatch "--skill-only") { throw "Expected --skill-only in skill_export_args" }
+          # Verify skill-only export runs cleanly in temp dir without SHA256SUMS
+          $tmpSkill = Join-Path $env:TEMP "pg_ci_skill_only"
+          New-Item -ItemType Directory -Force -Path $tmpSkill | Out-Null
+          python -B scripts\package_release.py --output-dir $tmpSkill --skill-only
+          if ($LASTEXITCODE -ne 0) { throw "package_release --skill-only failed" }
+          if (Test-Path (Join-Path $tmpSkill "SHA256SUMS")) { throw "Unexpected SHA256SUMS emitted in --skill-only mode" }
 
       - name: Strict zero-warning bytecode compilation check (V4 + Windows compat)
         shell: pwsh
@@ -197,7 +212,7 @@ jobs:
       - name: Run exhaustive Windows live E2E, NTFS Junction, Chrome/Edge, MCP, security & V4 suite
         shell: pwsh
         run: |
-          python -W error -m unittest tests/test_v4_windows_compat.py tests/test_v4_windows_live_e2e.py tests/test_v4_v430_architecture.py tests/test_v4_release_regressions.py tests/test_v4_audit_supervisor.py tests/test_v4_hardening_round6.py tests/test_v4_e2e.py tests/test_v4_supervisor.py tests/test_v4_dashboard.py tests/test_v4_dashboard_feedback.py tests/test_v4_activity.py tests/test_v4_updates.py tests/test_v4_release_feed.py tests/test_v4_browser_ops.py tests/test_v4_browser_mailbox.py tests/test_v4_desktop.py tests/test_v4_maintenance_integration.py -v
+          python -W error -m unittest tests/test_v4_windows_compat.py tests/test_v4_windows_live_e2e.py tests/test_v4_v430_architecture.py tests/test_v4_release_regressions.py tests/test_v4_audit_supervisor.py tests/test_v4_hardening_round6.py tests/test_v4_e2e.py tests/test_v4_supervisor.py tests/test_v4_dashboard.py tests/test_v4_dashboard_feedback.py tests/test_v4_activity.py tests/test_v4_updates.py tests/test_v4_release_feed.py tests/test_v4_browser_ops.py tests/test_v4_browser_mailbox.py tests/test_v4_desktop.py tests/test_v4_maintenance_integration.py tests/test_v4_v480_upgrade.py -v
 
       - name: Verify connection and continuation capabilities on Windows
         # Portable validation/status paths remain available where task start is unsupported.

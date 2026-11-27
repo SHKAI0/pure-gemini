@@ -75,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--output-dir", type=pathlib.Path, default=PROJECT_ROOT / "dist")
     ap.add_argument("--app", type=pathlib.Path, default=None, help="Optional built PureGemini.app bundle to zip")
     ap.add_argument("--app-zip", type=pathlib.Path, default=None, help="Optional pre-built PureGemini-*.zip to include in desktop manifest")
+    ap.add_argument("--skill-only", action="store_true", help="Emit only pure-gemini-v4-skill-v<ver>.zip without SHA256SUMS")
     args = ap.parse_args(argv)
 
     out_dir = args.output_dir.resolve()
@@ -88,6 +89,9 @@ def main(argv: list[str] | None = None) -> int:
         out_dir / f"pure-gemini-v4-skill-v{version}.zip",
     )
     artifacts.append(skill_zip)
+    if args.skill_only:
+        print(f"PACKAGED: {skill_zip} ({skill_zip.stat().st_size} bytes)")
+        return 0
 
     app_zip: pathlib.Path | None = None
     if args.app is not None:

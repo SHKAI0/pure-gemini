@@ -848,16 +848,45 @@ class V4Runner:
         action = str(payload.get("action", "")).strip()
         if action not in self._LOOP_GUARD_ACTIONS:
             return rc, body
-        if action == "project_task" and str(payload.get("op", "")).strip().lower() in {"status", "logs", "list"}:
+        op = str(payload.get("op", "")).strip().lower() if action == "project_task" else ""
+        if action == "project_task" and op in {"logs", "list"}:
             return rc, body
+
+        is_failure = rc != 0
+        parsed_task: dict | None = None
+        if action == "project_task":
+            try:
+                maybe = json.loads(body) if isinstance(body, str) and body.lstrip().startswith("{") else None
+                if isinstance(maybe, dict):
+                    parsed_task = maybe
+            except ValueError:
+                parsed_task = None
+            if parsed_task is not None:
+                t_state = str(parsed_task.get("task_state") or parsed_task.get("state") or "").lower()
+                t_exit = parsed_task.get("exit_code")
+                if t_state in {"failed", "error", "timed_out"} or (isinstance(t_exit, int) and t_exit != 0):
+                    is_failure = True
+                elif t_state in {"running", "starting", "queued"} and not is_failure:
+                    # Do not reset or increment streak while a task is merely still running
+                    return rc, body
+                elif op in {"status", "wait"} and t_state not in {"failed", "error", "timed_out"} and not is_failure:
+                    is_failure = False
+
         guard_path = self.state / "retry_loop_guard.json"
-        if rc == 0:
+        if not is_failure:
             try:
                 guard_path.unlink(missing_ok=True)
             except OSError:
                 pass
             return rc, body
-        sig_obj = {k: v for k, v in payload.items() if k not in {"request_id", "wait", "wait_seconds", "timeout"}}
+
+        sig_obj = {
+            k: v for k, v in payload.items()
+            if k not in {"request_id", "wait", "wait_seconds", "timeout", "run_id"}
+        }
+        if action == "project_task":
+            # Normalize start/wait/status on the same failing task name into one loop signature
+            sig_obj["op"] = "task_run"
         sig = hashlib.sha256(json.dumps(sig_obj, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:24]
         tree_fp = self._worktree_change_fingerprint()
         prev = load_json_dict(guard_path, {})
@@ -874,9 +903,14 @@ class V4Runner:
                 f"[NO_CHANGE_LOOP_DETECTED] Action `{action}` has failed {streak} consecutive times "
                 f"with ZERO file changes in the worktree (fingerprint `{tree_fp}`).\n"
                 "STOP retrying blindly: verify your edits actually saved to the intended worktree path "
-                "and inspect the root cause before invoking this action again.\n\n"
+                "and inspect the root cause before invoking this action again (ignore only if diagnosing a known external flake).\n\n"
             )
-            if not body.startswith("[NO_CHANGE_LOOP_DETECTED]"):
+            if parsed_task is not None and rc == 0:
+                parsed_task["no_change_loop_detected"] = True
+                parsed_task["no_change_loop_streak"] = streak
+                parsed_task["no_change_loop_warning"] = warning.strip()
+                body = json.dumps(parsed_task, ensure_ascii=False)
+            elif not body.startswith("[NO_CHANGE_LOOP_DETECTED]"):
                 body = warning + body
         return rc, body
 

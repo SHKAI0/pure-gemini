@@ -695,6 +695,16 @@ class DesktopService:
                 raise DesktopError('PureGemini.app 缺少完整的随包运行时。')
         if not all(os.access(app / path, os.X_OK) for path in (_APP_EXE, _RUNTIME + '/python/bin/python3')):
             raise DesktopError('PureGemini.app 缺少可执行的随包运行时。')
+        rel_raw = _bounded_review_read(app, 'Contents/Resources/release.json', 1 << 16)
+        if rel_raw is not None:
+            try:
+                rel_meta = json.loads(rel_raw.decode('utf-8'))
+            except (UnicodeDecodeError, ValueError):
+                rel_meta = {}
+            if isinstance(rel_meta, dict) and rel_meta.get('agent_browser_version'):
+                ab_bin = app / 'Contents/Resources/bin/agent-browser'
+                if not ab_bin.is_file() or not ab_bin.resolve().is_relative_to(app) or not os.access(ab_bin, os.X_OK):
+                    raise DesktopError('PureGemini.app 声明了内置浏览器桥但缺少可执行的 agent-browser。')
         return app
 
     def _ensure_live(self) -> bool:
@@ -875,6 +885,9 @@ class DesktopService:
                 version, gemini = self._fingerprint()
                 if select_release([compatible_release], version, self._environment(gemini))['state'] != 'available':
                     raise DesktopError('安装版本或 Gemini 兼容性已变化，请重新检查更新。')
+                if original is not None and (original / 'Contents/Resources/bin/agent-browser').is_file():
+                    if not (staged / 'Contents/Resources/bin/agent-browser').is_file():
+                        raise DesktopError('更新包缺少内置浏览器桥组件（agent-browser），已拒绝降级覆盖。')
             self._preflight_stop()
             previous_job = self._launch_info()
             previous_companion = self._launch_info(_COMPANION)

@@ -1,2 +1,2 @@
 """Pure-Gemini V4 internal engine package."""
-__version__ = "4.8.0"
+__version__ = "4.8.1"
