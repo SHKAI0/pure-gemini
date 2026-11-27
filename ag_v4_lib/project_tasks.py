@@ -390,14 +390,18 @@ def _run(directory, tree, name, record, argv, lease, owner_fd, timeout):
     nonce = record["nonce"].encode()
     env = sanitized_snapshot_env([tree, directory.parent])
     deadline = time.monotonic() + timeout
+    # Give the crash-backup guardian a small cushion past `deadline` so it never
+    # kills its own process group before `child`'s `preexec_fn=setpgid` runs on slow hosts.
     guard = subprocess.Popen(
-        [sys.executable, "-I", "-S", "-c", _GUARD, str(deadline)], stdin=subprocess.PIPE,
+        [sys.executable, "-I", "-S", "-c", _GUARD, str(deadline + 0.35)], stdin=subprocess.PIPE,
         preexec_fn=os.setpgrp, pass_fds=(owner_fd, lease.fileno()),
     )
     child = None
     try:
         if _read(stop_path, 64) == nonce:
             return "stopped", None
+        if time.monotonic() >= deadline:
+            return "timed_out", None
         child = subprocess.Popen(
             argv, env=env, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
