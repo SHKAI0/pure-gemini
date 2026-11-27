@@ -179,3 +179,23 @@ class FeedTests(unittest.TestCase):
     def test_oversized_manifest_skipped(self):
         self.serve({API: Response(listing()), PREFIX + MANIFEST: Response(b" " * 65537)})
         self.assertEqual(feed.fetch_releases(), [])
+
+    def test_download_uses_read_so_tls_read1_short_eof_does_not_truncate(self):
+        payload = b"ABCD" * 4096
+        rel = dict(BASE, sha256=hashlib.sha256(payload).hexdigest())
+
+        class _TlsShortRead1Response(io.BytesIO):
+            status = 200
+
+            def __init__(self, body):
+                super().__init__(body)
+                self.headers = {"Content-Length": str(len(body))}
+
+            def read1(self, size=-1):
+                # Simulate SSLSocket/HTTPResponse.read1() returning empty prematurely
+                return b""
+
+        self.serve({rel["url"]: _TlsShortRead1Response(payload)})
+        with tempfile.TemporaryDirectory() as temp:
+            path = feed.download_release(rel, Path(temp))
+            self.assertEqual(path.read_bytes(), payload)

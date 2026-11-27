@@ -140,7 +140,7 @@ class TestV490Upgrade(unittest.TestCase):
             app = DashboardApp(ws, st)
             try:
                 ov = app.overview()
-                self.assertEqual(ov["version"], "4.9.0")
+                self.assertEqual(ov["version"], "4.9.1")
                 row = next(r for r in ov["slots"] if r["slot"] == "studio")
                 self.assertFalse(row["plan_locked"])
                 self.assertEqual(row["retry_loop_streak"], 4)
@@ -152,7 +152,7 @@ class TestV490Upgrade(unittest.TestCase):
                 app.close()
 
     def test_04_version_is_4_9_0(self):
-        self.assertEqual(ag_v4_lib.__version__, "4.9.0")
+        self.assertEqual(ag_v4_lib.__version__, "4.9.1")
 
 
 if __name__ == "__main__":

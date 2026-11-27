@@ -112,7 +112,9 @@ def _transfer(opener, url, accept, limit, deadline, output, digest=None):
             size = 0
             while True:
                 _timeout(deadline)
-                block = response.read1(min((256 << 10), limit + 1 - size))
+                # Use read(n) instead of read1(n): over TLS sockets, HTTPResponse.read1()
+                # can return b"" early on TLS record boundaries while Content-Length remains.
+                block = response.read(min((256 << 10), limit + 1 - size))
                 if not block:
                     break
                 size += len(block)

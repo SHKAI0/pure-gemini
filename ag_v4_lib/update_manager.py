@@ -433,6 +433,52 @@ def recover_release(install_root: Path, state_root: Path, stop, start, healthche
         return True
 
 
+def prune_old_releases(install_root: Path, *, keep: int = 3) -> list[str]:
+    """Best-effort prune obsolete version directories under install_root/releases.
+
+    Always preserves ``current`` and ``previous`` pointer targets plus the newest
+    ``keep`` valid semver directories. Never follows symlinks or touches
+    non-version directories.
+    """
+    root = Path(install_root).resolve()
+    releases = root / "releases"
+    if not releases.is_dir() or is_symlink_or_junction(releases):
+        return []
+    protected: set[str] = set()
+    for pointer in ("current", "previous"):
+        try:
+            ver = _read_pointer(root, pointer)
+        except ValueError:
+            ver = None
+        if ver:
+            protected.add(ver)
+    entries: list[tuple[tuple[int, ...], str, Path]] = []
+    try:
+        children = list(releases.iterdir())
+    except OSError:
+        return []
+    for entry in children:
+        if is_symlink_or_junction(entry) or not entry.is_dir():
+            continue
+        key = _version_key(entry.name)
+        if key is None:
+            continue
+        entries.append((key, entry.name, entry))
+    entries.sort(key=lambda item: item[0], reverse=True)
+    retain = max(2, int(keep))
+    keep_names = protected | {name for _, name, _ in entries[:retain]}
+    pruned: list[str] = []
+    for _, name, entry in entries:
+        if name in keep_names:
+            continue
+        try:
+            shutil.rmtree(entry)
+            pruned.append(name)
+        except OSError:
+            continue
+    return sorted(pruned)
+
+
 def activate_release(staged: Path, install_root: Path, state_root: Path, stop, start, healthcheck) -> dict:
     """Install or restore a bundle under exclusive admission.
 
@@ -482,5 +528,9 @@ def activate_release(staged: Path, install_root: Path, state_root: Path, stop, s
             except Exception:
                 result["message"] = "Activation failed and recovery is incomplete. Retry recovery before further changes."
             return result
-        result.update(ok=True, message="The installed release passed its health check.")
+        try:
+            pruned = prune_old_releases(root, keep=3)
+        except Exception:
+            pruned = []
+        result.update(ok=True, pruned_versions=pruned, message="The installed release passed its health check.")
         return result

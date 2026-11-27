@@ -239,3 +239,19 @@ activate_release(*map(Path, sys.argv[1:]), lambda: None, lambda: os._exit(31), l
         self.assertFalse(os.path.lexists(self.install / "current"))
         self.assertFalse(activity_status(self.state)["busy"])
         self.assertFalse(recover_release(self.install, self.state, self.fail, self.fail, self.fail))
+
+    @unittest.skipIf(os.name == "nt", "Windows directory symlinks depend on account privilege")
+    def test_activate_release_auto_prunes_obsolete_versions_while_keeping_current_and_previous(self):
+        for ver in ("4.4.0", "4.5.0", "4.6.0", "4.7.0"):
+            staged = self.stage(ver)
+            res = activate_release(staged, self.install, self.state, lambda: None, lambda: None, lambda: True)
+            self.assertTrue(res["ok"])
+        custom_dir = self.install / "releases" / "custom-keep"
+        custom_dir.mkdir(exist_ok=True)
+        res5 = activate_release(self.stage("4.8.0"), self.install, self.state, lambda: None, lambda: None, lambda: True)
+        self.assertTrue(res5["ok"])
+        self.assertIn("4.5.0", res5.get("pruned_versions", []))
+        remaining = sorted(p.name for p in (self.install / "releases").iterdir())
+        self.assertEqual(remaining, ["4.6.0", "4.7.0", "4.8.0", "custom-keep"])
+        self.assertEqual(app_version((self.install / "current").resolve()), "4.8.0")
+        self.assertEqual(app_version((self.install / "previous").resolve()), "4.7.0")

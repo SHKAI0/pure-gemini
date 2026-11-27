@@ -1,4 +1,4 @@
-# Pure-Gemini (V4.9.0)
+# Pure-Gemini (V4.9.1)
 
 [![CI](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml/badge.svg)](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SHKAI0/pure-gemini)](https://github.com/SHKAI0/pure-gemini/releases/latest)
@@ -89,7 +89,7 @@ AI 编程助手在真实工程里最常见的 5 个翻车点，单靠写 Prompt 
 ### 方式 A：Gemini Desktop + macOS 原生菜单栏助手（推荐）
 
 1. **安装 macOS 助手（支持 Apple Silicon `arm64` 与 Intel `x86_64`）**：
-   - 从 [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest) 下载对应架构的 `PureGemini-4.9.0-macos-<arch>.zip`（已内置 Python 3.13 + `agent-browser` + 核心技能包）；
+   - 从 [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest) 下载对应架构的 `PureGemini-4.9.1-macos-<arch>.zip`（已内置 Python 3.13 + `agent-browser` + 核心技能包）；
    - 解压后因开源包未做付费公证，执行一次 `xattr -dr com.apple.quarantine PureGemini.app` 后打开，点击「安装」并运行「诊断」。
 2. **两步对接 Gemini App**：
    - 点菜单栏 **「📦 导出核心技能包（上传 Gemini Skills）」**，把桌面自动弹出的 `pure-gemini-v4-skill.zip` 拖进 Gemini Desktop 的 **Skills Manager**；

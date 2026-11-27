@@ -43,7 +43,7 @@ from .mcp_server import HarnessBridge
 from .platform_compat import is_symlink_or_junction, lock_file
 from .release_feed import FeedUnavailable, download_release, fetch_releases as fetch_release_candidates
 from .review_board import _bounded_review_read
-from .update_manager import APP, activate_release, app_version, recover_release, stage_release, select_release
+from .update_manager import APP, activate_release, app_version, prune_old_releases, recover_release, stage_release, select_release
 
 
 _SUPERVISOR = 'com.puregemini.supervisor'
@@ -1063,6 +1063,10 @@ class DesktopService:
             release = selection['release']
             ensure_safe_ctl_path(self.paths.home, self.paths.support)
             self.paths.support.mkdir(mode=0o700, parents=True, exist_ok=True)
+            try:
+                prune_old_releases(self.paths.support, keep=2)
+            except Exception:
+                pass
             with tempfile.TemporaryDirectory(prefix='.update-', dir=self.paths.support) as folder:
                 private = Path(folder)
                 package = download_release(release, private)

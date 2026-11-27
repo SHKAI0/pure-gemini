@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.9.1 — Fix macOS Native Auto-Updater TLS Download Truncation & Auto-Prune Obsolete Releases (2026-11-27)
+
+- **Fix Native Auto-Updater TLS Download Truncation (`ag_v4_lib/release_feed.py`)**: Replaced `response.read1(chunk)` with bounded `response.read(chunk)` in `_transfer()`. Over OpenSSL TLS streams from GitHub release CDNs, `HTTPResponse.read1()` could return `b""` early on TLS record boundaries while `Content-Length` bytes remained, causing large `.app` ZIP downloads to fail with `"The release download ended before its declared size."`.
+- **Automatic Obsolete Release Pruning (`ag_v4_lib/update_manager.py`, `ag_v4_lib/desktop_service.py`)**: Added `prune_old_releases()` to automatically clean up older version directories under `~/Library/Application Support/PureGemini/releases/` both before downloading a new update (`keep=2`) and after successful activation (`keep=3`), while unconditionally preserving `current`, `previous`, and any non-version directories—preventing disk bloat across upgrades.
+
 ## 4.9.0 — Change-Landing Receipt (`[CHANGE_DELTA]`), Long-Task Progress/ETA Telemetry & Control Tower Dashboard (2026-11-27)
 
 - **Change-Landing Receipt (`[CHANGE_DELTA]`)** (`ag_v4_lib/runner_v4.py`): Snapshots non-ephemeral dirty/untracked files + `HEAD` across consecutive runs (`verify`, `quick_verify`, `test_impact`, `project_task`, `ui_probe`, `checkpoint`) and reports exact files changed since the previous run—immediately surfacing `0 file(s) changed on disk` on the very first retry when an agent's edit fails to save (appended as a text footer on CLI receipts and as structured `change_delta` JSON on `project_task` replies).
