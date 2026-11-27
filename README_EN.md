@@ -1,4 +1,4 @@
-# Pure-Gemini (V4.8.1)
+# Pure-Gemini (V4.9.0)
 
 [![CI](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml/badge.svg)](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SHKAI0/pure-gemini)](https://github.com/SHKAI0/pure-gemini/releases/latest)
@@ -49,9 +49,10 @@ Prompt rules alone cannot stop the 5 most common failure modes of autonomous AI 
 
 ---
 
-## Key Capabilities (V4.8.1)
+## Key Capabilities (V4.9.0)
 
-- **No-Change Retry Loop Circuit Breaker (`[NO_CHANGE_LOOP_DETECTED]`)**: Fingerprints worktree file edits on every failing verification/task; if an agent blindly retries the exact same failing call 3+ times with zero file edits, Pure-Gemini breaks the loop with an unmistakable diagnostic alert.
+- **Change-Landing Receipt (`[CHANGE_DELTA]`) + No-Change Retry Loop Breaker**: Every verification/task receipt reports exact files changed on disk since the previous run—catching unsaved edits on the very first retry (`0 file(s) changed on disk`), backed by `[NO_CHANGE_LOOP_DETECTED]` after 3 identical zero-change failures.
+- **Long-Task Progress & ETA + Live Control Tower Dashboard**: `project_task` automatically parses progress markers (`frame 120/240`, `step 45/100`, `68.5%`) and computes live ETA; the local Web Dashboard aggregates per-slot Plan Mode locks, live task progress, retry-loop alerts, and recent change deltas across concurrent AI sessions.
 - **2-Click Gemini Desktop Onboarding**: `PureGemini.app` bundles `pure-gemini-v4-skill.zip` inside the app and adds one-click menu-bar buttons to export the Skill ZIP to Desktop and open `~/ag-workspaces` in Finder.
 - **Zero-Dependency Windows System Tray Companion (`scripts/windows_tray.ps1`)**: Lightweight PowerShell `.NET NotifyIcon` tray giving Windows users 1-click Plan Mode controls, Web Dashboard, Skill ZIP export, and resume prompt copy.
 - **Isolated Git Worktrees & Non-Git Folder Management**: Automatically provisions isolated Git worktree slots and supports adopting or APFS-cloning arbitrary non-Git folders into `~/ag-workspaces` with safe sync-back and automatic pre-sync backups.
@@ -83,7 +84,7 @@ Prompt rules alone cannot stop the 5 most common failure modes of autonomous AI 
 
 ### Option A: Gemini Desktop + macOS Menu-Bar Companion
 
-1. Download `PureGemini-4.8.1-macos-<arch>.zip` (`arm64` or `x86_64`, bundling Python 3.13 + `agent-browser` + Core Skill ZIP) from [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest). Because this open-source build is ad-hoc signed, run `xattr -dr com.apple.quarantine PureGemini.app` once before opening, then click **Install** → **Doctor**.
+1. Download `PureGemini-4.9.0-macos-<arch>.zip` (`arm64` or `x86_64`, bundling Python 3.13 + `agent-browser` + Core Skill ZIP) from [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest). Because this open-source build is ad-hoc signed, run `xattr -dr com.apple.quarantine PureGemini.app` once before opening, then click **Install** → **Doctor**.
 2. Click **📦 Export Skill ZIP** in the menu bar and drag `pure-gemini-v4-skill.zip` into Gemini Desktop's **Skills Manager**; click **📂 Open ag-workspaces** and connect `~/ag-workspaces` in **Connected Folders**.
 3. Open a project from the menu bar, copy its per-project resume prompt, and toggle per-project Plan Mode / 30-minute timed unlocks as needed.
 

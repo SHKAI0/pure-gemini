@@ -212,7 +212,7 @@ jobs:
       - name: Run exhaustive Windows live E2E, NTFS Junction, Chrome/Edge, MCP, security & V4 suite
         shell: pwsh
         run: |
-          python -W error -m unittest tests/test_v4_windows_compat.py tests/test_v4_windows_live_e2e.py tests/test_v4_v430_architecture.py tests/test_v4_release_regressions.py tests/test_v4_audit_supervisor.py tests/test_v4_hardening_round6.py tests/test_v4_e2e.py tests/test_v4_supervisor.py tests/test_v4_dashboard.py tests/test_v4_dashboard_feedback.py tests/test_v4_activity.py tests/test_v4_updates.py tests/test_v4_release_feed.py tests/test_v4_browser_ops.py tests/test_v4_browser_mailbox.py tests/test_v4_desktop.py tests/test_v4_maintenance_integration.py tests/test_v4_v480_upgrade.py -v
+          python -W error -m unittest tests/test_v4_windows_compat.py tests/test_v4_windows_live_e2e.py tests/test_v4_v430_architecture.py tests/test_v4_release_regressions.py tests/test_v4_audit_supervisor.py tests/test_v4_hardening_round6.py tests/test_v4_e2e.py tests/test_v4_supervisor.py tests/test_v4_dashboard.py tests/test_v4_dashboard_feedback.py tests/test_v4_activity.py tests/test_v4_updates.py tests/test_v4_release_feed.py tests/test_v4_browser_ops.py tests/test_v4_browser_mailbox.py tests/test_v4_desktop.py tests/test_v4_maintenance_integration.py tests/test_v4_v480_upgrade.py tests/test_v4_v490_upgrade.py -v
 
       - name: Verify connection and continuation capabilities on Windows
         # Portable validation/status paths remain available where task start is unsupported.

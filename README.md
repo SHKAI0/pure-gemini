@@ -1,4 +1,4 @@
-# Pure-Gemini (V4.8.1)
+# Pure-Gemini (V4.9.0)
 
 [![CI](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml/badge.svg)](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SHKAI0/pure-gemini)](https://github.com/SHKAI0/pure-gemini/releases/latest)
@@ -49,9 +49,10 @@ AI 编程助手在真实工程里最常见的 5 个翻车点，单靠写 Prompt 
 
 ---
 
-## 核心特性一览（V4.8.1）
+## 核心特性一览（V4.9.0）
 
-- **无改动空转熔断器（`[NO_CHANGE_LOOP_DETECTED]`）**：自动追踪工作树文件指纹与失败请求签名；一旦 AI 在未落盘任何代码改动的情况下连续重试失败 ≥3 次，底座立即亮红灯熔断并提醒模型回读核实目标文件，杜绝烧额度空转。
+- **改动落盘回执（`[CHANGE_DELTA]`）+ 无改动空转熔断**：每次验证/任务回执自动汇报「自上次运行以来实际落盘改动了哪些文件」，哪怕模型漏存只重跑 1 次就当场提示 `0 file(s) changed on disk`；连败 ≥3 次且零改动自动触发 `[NO_CHANGE_LOOP_DETECTED]` 熔断。
+- **长任务进度与 ETA 解析 + 实时监工看板**：`project_task` 自动从日志尾部解析进度比/百分比（如 `frame 120/240`、`68.5%`）并计算预计剩余时间（ETA）；本地 Web 控制台实时汇总各槽位的 **只读锁态、长任务进度条、空转告警与上轮文件改动量**，一屏总览多窗口并发任务。
 - **Gemini App 两步零阻力接入**：macOS `PureGemini.app` 内置打包好的 `pure-gemini-v4-skill.zip`，菜单栏一键「📦 导出核心技能包」和「📂 打开工作区目录」，直接拖进 Gemini Desktop 的 Skills Manager 与 Connected Folders。
 - **Windows 轻量系统托盘伴侣**：新增零依赖 [scripts/windows_tray.ps1](./scripts/windows_tray.ps1)（.NET `NotifyIcon`），Windows 用户也可右键一键开关 Plan Mode、打开 Web 控制台、导出技能包与复制续接口令。
 - **全隔离工作区与非 Git 目录纳管**：
@@ -88,7 +89,7 @@ AI 编程助手在真实工程里最常见的 5 个翻车点，单靠写 Prompt 
 ### 方式 A：Gemini Desktop + macOS 原生菜单栏助手（推荐）
 
 1. **安装 macOS 助手（支持 Apple Silicon `arm64` 与 Intel `x86_64`）**：
-   - 从 [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest) 下载对应架构的 `PureGemini-4.8.1-macos-<arch>.zip`（已内置 Python 3.13 + `agent-browser` + 核心技能包）；
+   - 从 [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest) 下载对应架构的 `PureGemini-4.9.0-macos-<arch>.zip`（已内置 Python 3.13 + `agent-browser` + 核心技能包）；
    - 解压后因开源包未做付费公证，执行一次 `xattr -dr com.apple.quarantine PureGemini.app` 后打开，点击「安装」并运行「诊断」。
 2. **两步对接 Gemini App**：
    - 点菜单栏 **「📦 导出核心技能包（上传 Gemini Skills）」**，把桌面自动弹出的 `pure-gemini-v4-skill.zip` 拖进 Gemini Desktop 的 **Skills Manager**；

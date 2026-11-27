@@ -223,8 +223,82 @@ def _snapshot(directory, name):
     return record or {"name": name, "state": "idle"}
 
 
-def _public(record):
-    return {key: record[key] for key in _PUBLIC if key in record}
+_PROG_RATIO_RE = re.compile(
+    r"(?:(?:frame|frames|step|steps|epoch|epochs|batch|batches|item|items|chunk|chunks|progress|done|completed)\s*[:=#]?\s*(\d{1,7})\s*/\s*(\d{1,7})|\[\s*(\d{1,7})\s*/\s*(\d{1,7})\s*\])",
+    re.IGNORECASE,
+)
+_PROG_PCT_RE = re.compile(
+    r"(?:progress|completed|done|rendered|finished)?\s*[:=]?\s*(\d{1,3}(?:\.\d{1,2})?)\s*%",
+    re.IGNORECASE,
+)
+
+
+def _fmt_eta(seconds: int) -> str:
+    if seconds < 60:
+        return f"{seconds}s"
+    mins, rem = divmod(seconds, 60)
+    if mins < 60:
+        return f"{mins}m{rem}s"
+    hrs, mins = divmod(mins, 60)
+    return f"{hrs}h{mins}m"
+
+
+def parse_task_progress(log_text: str, started_at: float | None = None, now_ts: float | None = None) -> dict | None:
+    """Extract the most recent progress indicator (e.g. `frame 120/240` or `68%`) and compute ETA."""
+    if not log_text:
+        return None
+    lines = [ln.strip() for ln in log_text.splitlines() if ln.strip()][-40:]
+    current = None
+    total = None
+    percent = None
+    for line in reversed(lines):
+        m = _PROG_RATIO_RE.search(line)
+        if m:
+            c_str = m.group(1) or m.group(3)
+            t_str = m.group(2) or m.group(4)
+            c_val, t_val = int(c_str), int(t_str)
+            if 0 < c_val <= t_val and t_val >= 2:
+                current, total = c_val, t_val
+                percent = round(c_val * 100.0 / t_val, 1)
+                break
+        mp = _PROG_PCT_RE.search(line)
+        if mp:
+            p_val = float(mp.group(1))
+            if 0.0 <= p_val <= 100.0:
+                percent = round(p_val, 1)
+                break
+    if percent is None:
+        return None
+    out: dict = {"percent": percent}
+    if current is not None and total is not None:
+        out["current"] = current
+        out["total"] = total
+    eta_part = ""
+    if isinstance(started_at, (int, float)) and started_at > 0:
+        now = time.time() if now_ts is None else now_ts
+        elapsed = max(0.0, now - float(started_at))
+        out["elapsed_seconds"] = round(elapsed, 1)
+        if 0.0 < percent < 100.0 and elapsed >= 0.5:
+            eta_sec = max(1, int(round(elapsed * (100.0 - percent) / percent)))
+            out["eta_seconds"] = eta_sec
+            eta_part = f" · ETA ~{_fmt_eta(eta_sec)}"
+    if current is not None and total is not None:
+        out["label"] = f"{current}/{total} ({percent:.1f}%){eta_part}"
+    else:
+        out["label"] = f"{percent:.1f}%{eta_part}"
+    return out
+
+
+def _public(record, *, directory: Path | None = None):
+    data = {key: record[key] for key in _PUBLIC if key in record}
+    if directory is not None and record.get("state") in (set(_ACTIVE) | {"exited", "failed", "timed_out"}):
+        name = record.get("name")
+        if isinstance(name, str) and name in _TIMEOUTS:
+            log_text = _read(directory / (name + ".log"), _TAIL).decode(errors="replace")
+            prog = parse_task_progress(log_text, started_at=record.get("started_at"))
+            if prog is not None:
+                data["progress"] = prog
+    return data
 
 
 def _all(directory):
@@ -233,7 +307,7 @@ def _all(directory):
     for name in _TIMEOUTS:
         record = _snapshot(directory, name)
         if name in registered or record["state"] != "idle":
-            result[name] = _public(record)
+            result[name] = _public(record, directory=directory)
     return {"registered": registered, "tasks": result}
 
 
@@ -281,7 +355,7 @@ def _wait(directory, name, run_id, seconds):
             active = record["state"] in _ACTIVE
             now = time.monotonic()
             if not active or now >= deadline:
-                result = _public(record)
+                result = _public(record, directory=directory)
                 result.update(task_state=record["state"], task_completed=not active,
                               wait_timed_out=active, waited_seconds=round(now - began, 3))
                 result["log"] = _read(directory / (name + ".log"), _TAIL).decode(errors="replace")
@@ -328,7 +402,7 @@ def execute_project_task(payload: dict, *, worktree: Path, state_dir: Path,
                 if op == "stop" and record["state"] in _ACTIVE:
                     atomic_write_bytes(directory / (name + ".stop"), record["nonce"].encode(), mode=0o600)
                     _mark_changed(directory)
-                record = _public(record)
+                record = _public(record, directory=directory)
                 if op == "logs":
                     tail = _read(directory / (name + ".log"), _TAIL).decode(errors="replace")
                     record["log"] = tail.encode()[-_TAIL:].decode(errors="ignore")

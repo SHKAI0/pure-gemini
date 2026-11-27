@@ -807,10 +807,13 @@ class V4Runner:
         "checkpoint",
     })
 
-    def _worktree_change_fingerprint(self) -> str:
-        """Compute a fast fingerprint of current worktree edits for no-change retry detection."""
-        h = hashlib.sha256()
+    def _worktree_file_snapshot(self) -> dict[str, str]:
+        """Snapshot non-ephemeral dirty/untracked files + HEAD for change-landing delta tracking."""
+        snap: dict[str, str] = {}
         try:
+            rc_h, head_out = sh_git(["rev-parse", "HEAD"], cwd=self.repo, timeout=5)
+            if rc_h == 0 and head_out.strip():
+                snap["__HEAD__"] = head_out.strip()
             rc, out = sh_git(["status", "--porcelain=v1", "-uall"], cwd=self.repo, timeout=10)
             if rc == 0:
                 for line in out.splitlines()[:300]:
@@ -819,30 +822,87 @@ class V4Runner:
                         rel = rel.split(" -> ", 1)[1].strip()
                     if not rel or is_ephemeral_cache_path(rel):
                         continue
-                    h.update(line[:3].encode("utf-8", errors="replace"))
                     p = self.repo / rel
                     try:
                         st = p.lstat()
-                        h.update(f"|{rel}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8", errors="replace"))
+                        snap[rel] = f"{line[:2]}:{st.st_size}:{st.st_mtime_ns}"
                     except OSError:
-                        h.update(f"|{rel}:missing".encode("utf-8", errors="replace"))
-                return h.hexdigest()[:24]
+                        snap[rel] = f"{line[:2]}:missing"
+                return snap
         except Exception:
             pass
-        # Fallback for non-git trees: sample top-level mtimes/sizes
         try:
-            items = sorted(self.repo.iterdir(), key=lambda x: x.name)[:200]
-            for item in items:
+            for item in sorted(self.repo.iterdir(), key=lambda x: x.name)[:200]:
                 if item.name == ".git" or is_ephemeral_cache_path(item.name):
                     continue
                 try:
                     st = item.lstat()
-                    h.update(f"|{item.name}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8", errors="replace"))
+                    snap[item.name] = f"{st.st_size}:{st.st_mtime_ns}"
                 except OSError:
                     continue
         except OSError:
             pass
-        return h.hexdigest()[:24]
+        return snap
+
+    def _worktree_change_fingerprint(self) -> str:
+        """Compute a fast fingerprint of current worktree edits for no-change retry detection."""
+        snap = self._worktree_file_snapshot()
+        return hashlib.sha256(json.dumps(snap, sort_keys=True).encode("utf-8")).hexdigest()[:24]
+
+    def _record_change_delta(self, payload: dict, rc: int, body: str) -> tuple[int, str]:
+        """Record and report which files actually changed on disk since the previous run."""
+        action = str(payload.get("action", "")).strip()
+        if action not in self._LOOP_GUARD_ACTIONS:
+            return rc, body
+        if action == "project_task" and str(payload.get("op", "")).strip().lower() in {"logs", "list", "status"}:
+            return rc, body
+        delta_path = self.state / "change_delta_state.json"
+        prev_data = load_json_dict(delta_path, {})
+        prev_snap = prev_data.get("snapshot") if isinstance(prev_data.get("snapshot"), dict) else None
+        cur_snap = self._worktree_file_snapshot()
+        changed_files: list[str] = []
+        if prev_snap is not None:
+            all_keys = sorted((set(prev_snap) | set(cur_snap)) - {"__HEAD__"})
+            for k in all_keys:
+                if prev_snap.get(k) != cur_snap.get(k):
+                    changed_files.append(k)
+            if not changed_files and prev_snap.get("__HEAD__") != cur_snap.get("__HEAD__"):
+                changed_files.append("(HEAD commit changed)")
+        delta_summary = {
+            "has_baseline": prev_snap is not None,
+            "changed_count": len(changed_files),
+            "changed_files": changed_files[:20],
+            "zero_edits": (prev_snap is not None and len(changed_files) == 0),
+            "action": action,
+            "updated_at": time.time(),
+        }
+        try:
+            atomic_write_json(delta_path, {"snapshot": cur_snap, "last_delta": delta_summary})
+        except OSError:
+            pass
+        if prev_snap is None:
+            return rc, body
+        # Attach cleanly: JSON field for JSON project_task replies, footer line for text receipts
+        if action == "project_task" and isinstance(body, str) and body.lstrip().startswith("{"):
+            try:
+                parsed = json.loads(body)
+                if isinstance(parsed, dict):
+                    parsed["change_delta"] = {
+                        "changed_count": len(changed_files),
+                        "changed_files": changed_files[:20],
+                        "zero_edits": len(changed_files) == 0,
+                    }
+                    return rc, json.dumps(parsed, ensure_ascii=False)
+            except ValueError:
+                pass
+        if changed_files:
+            preview = ", ".join(changed_files[:6]) + (f" (+{len(changed_files) - 6} more)" if len(changed_files) > 6 else "")
+            line = f"[CHANGE_DELTA] Since last run: {len(changed_files)} file(s) changed ({preview})"
+        else:
+            line = "[CHANGE_DELTA] Since last run: 0 file(s) changed on disk (no edits landed since last run)"
+        if isinstance(body, str) and "[CHANGE_DELTA]" not in body:
+            body = (body.rstrip() + "\n" + line) if body.strip() else line
+        return rc, body
 
     def _apply_no_change_loop_guard(self, payload: dict, rc: int, body: str) -> tuple[int, str]:
         action = str(payload.get("action", "")).strip()
@@ -918,6 +978,7 @@ class V4Runner:
         try:
             with operation_lease(self.state_root, str(payload.get('action', 'unknown'))):
                 rc, body = self._execute_payload(req_id, payload)
+                rc, body = self._record_change_delta(payload, rc, body)
                 return self._apply_no_change_loop_guard(payload, rc, body)
         except ActivityError as exc:
             return 75, f"MAINTENANCE_BUSY: {exc}"

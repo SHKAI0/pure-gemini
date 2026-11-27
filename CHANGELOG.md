@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.9.0 — Change-Landing Receipt (`[CHANGE_DELTA]`), Long-Task Progress/ETA Telemetry & Control Tower Dashboard (2026-11-27)
+
+- **Change-Landing Receipt (`[CHANGE_DELTA]`)** (`ag_v4_lib/runner_v4.py`): Snapshots non-ephemeral dirty/untracked files + `HEAD` across consecutive runs (`verify`, `quick_verify`, `test_impact`, `project_task`, `ui_probe`, `checkpoint`) and reports exact files changed since the previous run—immediately surfacing `0 file(s) changed on disk` on the very first retry when an agent's edit fails to save (appended as a text footer on CLI receipts and as structured `change_delta` JSON on `project_task` replies).
+- **Long-Running Task Progress & ETA Telemetry** (`ag_v4_lib/project_tasks.py`): Adds `parse_task_progress()` to extract structured progress ratios (`frame 120/240`, `step 45/100`, `[12/40]`, `68.5%`) from bounded task log tails (ignoring date strings) and automatically compute `percent`, `elapsed_seconds`, `eta_seconds`, and a concise progress label (`120/240 (50.0%) · ETA ~3m0s`) on `wait`, `status`, and overview queries.
+- **Control Tower Telemetry in Local Web Dashboard** (`ag_v4_lib/dashboard.py`, `ag_v4_lib/dashboard_ui.py`): Enriches `/api/overview` and the workbench UI with read-only per-slot supervisor signals: live Plan Mode lock badge (`🔒`), No-Change Retry Loop alert (`⚠️ 空转 xN`), active long-task progress + ETA, and last change-landing delta—letting developers monitor multiple concurrent AI sessions at a glance on macOS, Windows, and Linux.
+
 ## 4.8.1 — bundle pinned `agent-browser` in cloud builds, fix Windows tray & `project_task` loop detection, harden update verification & Windows Vault ACL (2026-11-27)
 
 - **Restored `agent-browser` (`0.38.1`) in Cloud Dual-Arch macOS `.app` Builds**: `.github/workflows/release.yml` now downloads SHA-256-pinned `astral-sh/python-build-standalone` (`20261124` / Python `3.13.18`) and `vercel-labs/agent-browser` (`v0.38.1` `arm64`/`x64` + Apache-2.0 `LICENSE`), verifies/ad-hoc signs `agent-browser`, enforces `--require-agent-browser` in `scripts/build_macos_app.py`, and verifies `bin/agent-browser --version` + `skills/pure-gemini-v4-skill.zip` + `release.json` before packaging.

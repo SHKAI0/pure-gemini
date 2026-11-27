@@ -325,8 +325,13 @@ DASHBOARD_HTML = r'''<!doctype html>
       button.title = slot.slot + ' · ' + string(slot.worktree);
       const title = el('div', 'slot-title');
       const status = String(slot.verify_status || '').toUpperCase();
-      title.append(el('span', 'dot ' + (status === 'PASS' && slot.verify_current === true ? 'good' : status.includes('FAIL') ? 'bad' : status === 'STALE' ? 'warn' : '')), el('span', 'slot-name', slot.slot));
-      button.append(title, el('div', 'slot-subtitle', (slot.branch || '分支待确认') + (status === 'RECORDED_PASS' ? ' · 上次通过，待核对' : '')));
+      title.append(el('span', 'dot ' + (status === 'PASS' && slot.verify_current === true ? 'good' : status.includes('FAIL') ? 'bad' : status === 'STALE' ? 'warn' : '')), el('span', 'slot-name', (slot.plan_locked ? '🔒 ' : '') + slot.slot));
+      const subParts = [slot.branch || '分支待确认'];
+      if (slot.retry_loop_streak >= 3) subParts.push('⚠️ 空转 x' + slot.retry_loop_streak);
+      const runningTask = (slot.active_tasks || []).find(t => t.progress && t.progress.label);
+      if (runningTask) subParts.push(runningTask.name + ' ' + runningTask.progress.label);
+      else if (status === 'RECORDED_PASS') subParts.push('上次通过，待核对');
+      button.append(title, el('div', 'slot-subtitle', subParts.join(' · ')));
       button.addEventListener('click', () => selectSlot(slot.slot)); list.append(button);
     }
   }
@@ -353,8 +358,14 @@ DASHBOARD_HTML = r'''<!doctype html>
     const files = Array.isArray(d.dirty_files) ? d.dirty_files : [];
     $('changesStat').textContent = files.length + ' 个文件'; $('changesNote').textContent = files.length ? '有未提交变更' : '工作树干净'; $('dirtyCount').textContent = files.length + ' 个文件';
     const row = (state.overview.slots || []).find(s => s.slot === state.selected) || {};
-    $('runnerStat').textContent = row.daemon_running ? '运行中' : '按需执行'; $('runnerStat').className = 'stat-value' + (row.daemon_running ? ' good' : '');
-    $('runnerNote').textContent = '客户端接入未验证';
+    $('runnerStat').textContent = row.plan_locked ? '🔒 只读锁定' : (row.daemon_running ? '运行中' : '按需执行'); $('runnerStat').className = 'stat-value' + (row.retry_loop_streak >= 3 ? ' bad' : row.plan_locked ? ' warn' : row.daemon_running ? ' good' : '');
+    const activeTask = (row.active_tasks || []).find(t => t.progress && t.progress.label);
+    const delta = row.last_change_delta;
+    const runnerNotes = [];
+    if (row.retry_loop_streak >= 3) runnerNotes.push('⚠️ 无改动空转 x' + row.retry_loop_streak);
+    if (activeTask) runnerNotes.push(activeTask.name + ': ' + activeTask.progress.label);
+    else if (delta && delta.has_baseline) runnerNotes.push(delta.zero_edits ? '上轮至今 0 文件改动' : ('上轮至今改动 ' + delta.changed_count + ' 个文件'));
+    $('runnerNote').textContent = runnerNotes.length ? runnerNotes.join(' · ') : '客户端接入未验证';
     $('isolationBadge').textContent = string(d.isolation, '本地');
     kv('workspaceDetails', [['分支', d.branch, true], ['HEAD', short(d.head), true], ['工作区路径', d.worktree, true], ['测试配方', recipeLabel(d.recipes)], ['子工作区', Array.isArray(d.sub_worktrees) ? d.sub_worktrees.length + ' 个' : string(d.sub_worktrees, '0 个')]]);
     const dirty = $('dirtyFiles'); dirty.replaceChildren();

@@ -114,6 +114,42 @@ class DashboardApp:
         with self._lock:
             return [dict(job) for job in reversed(self._jobs)]
 
+    def _slot_control_tower(self, name: str, state: pathlib.Path) -> dict:
+        """Read-only supervisor telemetry for a slot: Plan lock, loop streak, change delta, active task progress."""
+        plan_locked = False
+        try:
+            from .harness_control import is_plan_mode_blocked
+            plan_locked = bool(is_plan_mode_blocked(self.st_root, name)[0])
+        except Exception:
+            plan_locked = False
+        loop_guard = read_json(self.st_root, state / "retry_loop_guard.json")
+        loop_streak = int(loop_guard.get("streak") or 0) if isinstance(loop_guard, dict) else 0
+        delta_doc = read_json(self.st_root, state / "change_delta_state.json")
+        last_delta = delta_doc.get("last_delta") if isinstance(delta_doc.get("last_delta"), dict) else None
+        active_tasks: list[dict] = []
+        try:
+            from .project_tasks import project_task_status
+            pt = project_task_status(state)
+            for tname, tinfo in (pt.get("tasks") or {}).items():
+                if not isinstance(tinfo, dict):
+                    continue
+                tstate = str(tinfo.get("state") or "idle")
+                if tstate != "idle":
+                    item = {"name": tname, "state": tstate}
+                    if isinstance(tinfo.get("progress"), dict):
+                        item["progress"] = tinfo["progress"]
+                    if tinfo.get("exit_code") is not None:
+                        item["exit_code"] = tinfo["exit_code"]
+                    active_tasks.append(item)
+        except Exception:
+            pass
+        return {
+            "plan_locked": plan_locked,
+            "retry_loop_streak": loop_streak,
+            "last_change_delta": last_delta,
+            "active_tasks": active_tasks,
+        }
+
     def overview(self) -> dict:
         rows, warnings = [], []
         for name in sorted(p.name for p in self.ws_root.iterdir() if p.name != "_supervisor")[:200]:
@@ -122,11 +158,13 @@ class DashboardApp:
                 cfg = read_json(self.st_root, state / "slot_config.json")
                 vs = read_json(self.st_root, state / "verify_state.json")
                 ensure_safe_ctl_path(self.st_root, state / "runner.lock")
+                tower = self._slot_control_tower(name, state)
                 rows.append({"slot": name, "branch": cfg.get("branch", ""), "worktree": str(wt),
                              "isolation": cfg.get("isolation", "host"),
                              "daemon_running": GlobalSupervisor._is_slot_lock_held(state),
                              "verify_status": "RECORDED_PASS" if vs.get("status") == "PASS" else vs.get("status", "UNVERIFIED"),
-                             "verify_current": None})
+                             "verify_current": None,
+                             **tower})
             except (OSError, ValueError) as exc:
                 warnings.append({"slot": name, "error": str(exc)[:400]})
         policy = read_json(self.st_root, self.st_root / "_supervisor" / "host_policy.json")
