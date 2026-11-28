@@ -199,3 +199,36 @@ class FeedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = feed.download_release(rel, Path(temp))
             self.assertEqual(path.read_bytes(), payload)
+
+    def test_fetch_releases_caps_manifest_fetches_and_keeps_newer_candidates_on_older_timeout(self):
+        rows = []
+        responses = {}
+        for idx in range(1, 9):
+            ver = f"4.{10 - idx}.0"
+            tag = f"v{ver}"
+            pref = f"{REPO}/releases/download/{tag}/"
+            rows.append(dict(tag_name=tag, draft=False, prerelease=False,
+                             assets=[dict(name=MANIFEST, browser_download_url=pref + MANIFEST),
+                                     dict(name=ASSET, browser_download_url=pref + ASSET)]))
+            cand = dict(BASE, version=ver, url=pref + ASSET)
+            responses[pref + MANIFEST] = Response(dict(schema=1, releases=[cand]))
+
+        # 1. With 8 healthy releases, only the newest _MAX_MANIFEST_FETCHES (5) manifests are fetched
+        opened = self.serve({API: Response(rows), **responses})
+        got = feed.fetch_releases()
+        self.assertEqual(len(got), feed._MAX_MANIFEST_FETCHES)
+        self.assertEqual(opened.call_count, 1 + feed._MAX_MANIFEST_FETCHES)
+        self.assertEqual(got[0]["version"], "4.9.0")
+
+        # 2. If release #3 times out, newer verified candidates (#1 and #2) are preserved instead of discarded
+        broken_pref = f"{REPO}/releases/download/v4.7.0/"
+        fresh = {}
+        for idx in range(1, 9):
+            ver = f"4.{10 - idx}.0"
+            pref = f"{REPO}/releases/download/v{ver}/"
+            cand = dict(BASE, version=ver, url=pref + ASSET)
+            fresh[pref + MANIFEST] = Response(dict(schema=1, releases=[cand]))
+        fresh[broken_pref + MANIFEST] = feed.FeedUnavailable("The release source timed out.")
+        self.serve({API: Response(rows), **fresh})
+        got2 = feed.fetch_releases()
+        self.assertEqual([c["version"] for c in got2], ["4.9.0", "4.8.0"])

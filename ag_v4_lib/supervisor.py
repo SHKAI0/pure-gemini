@@ -1327,10 +1327,65 @@ class GlobalSupervisor:
     def _health_body() -> str:
         return json.dumps({"version": __version__, "pid": os.getpid(), "maintenance_protocol": 1})
 
+    def _apply_supervisor_session_fatigue(self, payload: dict, rc: int, body: str) -> tuple[int, str]:
+        action = str(payload.get("action", "")).strip()
+        if action not in {"browser", "browser_mcp", "host_exec"}:
+            return rc, body
+        try:
+            from .harness_control import discover_projects, resolve_project
+            from .session_handoff import record_session_turn
+
+            proj = None
+            hint = str(payload.get("project") or payload.get("session") or "").strip()
+            if hint:
+                proj = resolve_project(self.ws_root, self.st_root, hint)
+            if proj is None and action == "host_exec":
+                raw_cwd = str(payload.get("cwd") or "").strip()
+                if raw_cwd:
+                    try:
+                        cwd_res = expand_user_path(raw_cwd).resolve()
+                        for item in discover_projects(self.ws_root, self.st_root, include_dirty=False):
+                            wdir = pathlib.Path(item["work_dir"]).resolve()
+                            if cwd_res == wdir or wdir in cwd_res.parents:
+                                proj = item
+                                break
+                    except OSError:
+                        proj = None
+            if proj is None:
+                return rc, body
+            rec = record_session_turn(
+                pathlib.Path(proj["state_dir"]),
+                action=action,
+                receipt_bytes=len(body.encode("utf-8", "ignore")) if isinstance(body, str) else 0,
+            )
+            if not rec.get("should_remind") or not rec.get("footer"):
+                return rc, body
+            stripped = body.lstrip() if isinstance(body, str) else ""
+            if stripped.startswith(("{", "[")):
+                try:
+                    parsed = json.loads(body)
+                    if isinstance(parsed, dict):
+                        parsed["handoff_recommended"] = {
+                            "turn_count": rec["turn_count"],
+                            "receipt_bytes": rec["receipt_bytes"],
+                            "reasons": rec["reasons"],
+                            "message": rec["footer"],
+                        }
+                        return rc, json.dumps(parsed, ensure_ascii=False)
+                    return rc, body
+                except ValueError:
+                    pass
+            if isinstance(body, str) and "[HANDOFF_RECOMMENDED]" not in body:
+                body = (body.rstrip() + "\n" + rec["footer"]) if body.strip() else rec["footer"]
+        except Exception:
+            pass
+        return rc, body
+
     def execute_supervisor_payload(self, req_id: str, payload: dict) -> tuple[int, str]:
         try:
             with operation_lease(self.st_root, str(payload.get('action', 'unknown'))):
-                return self._execute_supervisor_payload(req_id, payload)
+                rc, body = self._execute_supervisor_payload(req_id, payload)
+                return self._apply_supervisor_session_fatigue(payload, rc, body)
         except ActivityError as exc:
             return 75, f"MAINTENANCE_BUSY: {exc}"
 

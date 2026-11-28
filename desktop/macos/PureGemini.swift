@@ -1379,12 +1379,23 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
                     if let details = reply.details, !details.isEmpty, details.utf8.count <= 32 * 1024 {
                         NSPasteboard.general.clearContents()
                         let copied = NSPasteboard.general.setString(details, forType: .string)
-                        setNotice(copied ? "\(summary) 已切换至 Gemini，按 Cmd+N 后 Cmd+V 粘贴继续。" : summary)
+                        let msg = copied ? "\(summary) 已切换至 Gemini，按 Cmd+N 后 Cmd+V 粘贴继续。" : summary
+                        setNotice(msg)
+                        if copied {
+                            postBannerNotification(
+                                title: "Pure Gemini · 无损换窗已就绪",
+                                body: "已打快照并复制交接口令，请在 Gemini 按 Cmd+N → Cmd+V 粘贴继续。"
+                            )
+                        }
                         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.GeminiMacOS") {
                             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
                         } else if window?.isVisible == true {
                             showDetails(title: "无损换窗交接口令", details: details)
                         }
+                    }
+                } else if action == .geminiReconnect || action == .geminiAutoHealToggle {
+                    if window?.isVisible != true {
+                        postBannerNotification(title: "Pure Gemini", body: summary)
                     }
                 } else if action == .resumePrompt || action == .folderAdopt {
                     if let details = reply.details, !details.isEmpty, details.utf8.count <= 32 * 1024 {
@@ -1428,6 +1439,22 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             statusNotice.toolTip = message
         } else {
             setNotice(message, error: true)
+        }
+    }
+
+    private func postBannerNotification(title: String, body: String) {
+        DispatchQueue.global(qos: .utility).async {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            proc.arguments = [
+                "-e",
+                "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run",
+                title,
+                body,
+            ]
+            proc.standardOutput = Pipe()
+            proc.standardError = Pipe()
+            try? proc.run()
         }
     }
 

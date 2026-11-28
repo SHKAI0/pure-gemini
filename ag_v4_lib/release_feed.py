@@ -28,6 +28,7 @@ _DIGEST = re.compile(r"[0-9a-fA-F]{64}")
 _LIST_LIMIT = 2 << 20
 _MANIFEST_LIMIT = 64 << 10
 _ARTIFACT_LIMIT = 250 << 20
+_MAX_MANIFEST_FETCHES = 5
 
 
 class FeedUnavailable(RuntimeError):
@@ -204,9 +205,9 @@ def _release_candidates(opener, row, deadline):
 
 
 def fetch_releases() -> list[dict]:
-    """Fetch the latest 20 release records and their compatible desktop manifests."""
+    """Fetch the latest release records and up to _MAX_MANIFEST_FETCHES compatible desktop manifests."""
     opener = _opener()
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 30
     try:
         rows = _json_body(opener, _API, _LIST_LIMIT, deadline)
     except (ValueError, RecursionError):
@@ -214,8 +215,34 @@ def fetch_releases() -> list[dict]:
     if not isinstance(rows, list) or len(rows) > 20:
         raise FeedUnavailable("GitHub returned an invalid release listing.")
     candidates = []
+    manifests_fetched = 0
     for row in rows:
-        candidates.extend(_release_candidates(opener, row, deadline))
+        has_manifest = (
+            isinstance(row, dict)
+            and not row.get("draft")
+            and not row.get("prerelease")
+            and isinstance(row.get("tag_name"), str)
+            and bool(_VERSION.fullmatch(row["tag_name"].removeprefix("v")))
+            and isinstance(row.get("assets"), list)
+            and any(
+                isinstance(a, dict)
+                and a.get("name") == _MANIFEST
+                and a.get("state", "uploaded") == "uploaded"
+                for a in row["assets"]
+            )
+        )
+        if has_manifest and manifests_fetched >= _MAX_MANIFEST_FETCHES:
+            break
+        try:
+            found = _release_candidates(opener, row, deadline)
+        except FeedUnavailable:
+            if candidates:
+                # Preserve already-verified newer release candidates if an older historical manifest times out.
+                break
+            raise
+        if has_manifest:
+            manifests_fetched += 1
+        candidates.extend(found)
     return candidates
 
 

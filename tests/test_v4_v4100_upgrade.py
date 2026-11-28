@@ -201,7 +201,7 @@ class TestV4100Upgrade(unittest.TestCase):
                     app = DashboardApp(ws, st)
                     try:
                         ov = app.overview()
-                        self.assertEqual(ov["version"], "4.10.0")
+                        self.assertEqual(ov["version"], "4.10.1")
                         self.assertIsInstance(ov["gemini_health"], dict)
                         row = next(r for r in ov["slots"] if r["slot"] == "work")
                         self.assertIsInstance(row["session_fatigue"], dict)
@@ -212,8 +212,8 @@ class TestV4100Upgrade(unittest.TestCase):
             finally:
                 runner.close()
 
-    def test_05_desktop_service_actions_and_version_4_10_0(self):
-        self.assertEqual(ag_v4_lib.__version__, "4.10.0")
+    def test_05_desktop_service_actions_and_version_4_10_1(self):
+        self.assertEqual(ag_v4_lib.__version__, "4.10.1")
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp).resolve()
             (home / "ag-workspaces").mkdir()
@@ -228,6 +228,44 @@ class TestV4100Upgrade(unittest.TestCase):
             ho = svc.dispatch("compact-handoff")
             self.assertTrue(ho["ok"])
             self.assertIn("Compact Handoff", ho["details"])
+
+    def test_06_supervisor_host_exec_tracks_managed_dir_session_fatigue(self):
+        from ag_v4_lib.harness_control import adopt_or_import_folder, resolve_project
+        from ag_v4_lib.supervisor import GlobalSupervisor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp).resolve()
+            ws = root / "ws"
+            st = root / "state"
+            ws.mkdir()
+            st.mkdir()
+            managed = ws / "ops-demo"
+            managed.mkdir()
+            (managed / "worker.py").write_text("print('hi')\n", encoding="utf-8")
+            adopted = adopt_or_import_folder(ws, st, managed)
+            self.assertTrue(adopted["ok"])
+
+            sup = GlobalSupervisor(ws, st, policy_mode="turbo")
+            try:
+                with patch.dict(os.environ, {"PURE_GEMINI_HANDOFF_TURNS": "2"}):
+                    _, out1 = sup.execute_supervisor_payload(
+                        "s1", {"action": "host_exec", "cwd": str(managed), "argv": ["git", "status", "-s"]}
+                    )
+                    self.assertNotIn("GUARDRAIL_BLOCKED", out1)
+                    self.assertNotIn("[HANDOFF_RECOMMENDED]", out1)
+                    _, out2 = sup.execute_supervisor_payload(
+                        "s2", {"action": "host_exec", "cwd": str(managed), "argv": ["git", "status", "-s"]}
+                    )
+                    self.assertNotIn("GUARDRAIL_BLOCKED", out2)
+                    self.assertIn("[HANDOFF_RECOMMENDED]", out2)
+            finally:
+                sup.close()
+
+            proj_meta = resolve_project(ws, st, "ops-demo")
+            self.assertIsNotNone(proj_meta)
+            fat = read_session_fatigue(pathlib.Path(proj_meta["state_dir"]), turn_threshold=2)
+            self.assertEqual(fat["turn_count"], 2)
+            self.assertTrue(fat["recommended"])
 
 
 if __name__ == "__main__":

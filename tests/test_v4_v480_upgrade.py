@@ -155,7 +155,7 @@ class TestV480Upgrade(unittest.TestCase):
                 self.assertIn("pure-gemini-v4/references/brainstorm-and-contract.md", names)
 
     def test_05_version_is_4_9_0(self):
-        self.assertEqual(ag_v4_lib.__version__, "4.10.0")
+        self.assertEqual(ag_v4_lib.__version__, "4.10.1")
 
 
 if __name__ == "__main__":

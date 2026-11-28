@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.10.1 — Scalable Release Feed Fetching, Menu-Bar Handoff Notification & Managed-Folder Fatigue Tracking (2026-11-28)
+
+- **Scalable Release Feed (`ag_v4_lib/release_feed.py`)**: Caps manifest downloads in `fetch_releases()` to the newest 5 stable manifest-bearing releases under a 30s aggregate deadline (per-request timeout remains <=15s) and preserves already-verified newer candidates if an older historical release times out—preventing auto-update timeouts as release history grows.
+- **macOS Menu-Bar Handoff & Reconnect Banner Confirmation (`desktop/macos/PureGemini.swift`)**: Posts a non-blocking macOS banner notification when 1-click **Compact Handoff** finishes copying to clipboard (or when menu-bar Gemini reconnect/auto-heal toggle completes while the status window is closed).
+- **Managed-Folder & Browser Session Fatigue Tracking (`ag_v4_lib/supervisor.py`)**: Extends session fatigue tracking (`[HANDOFF_RECOMMENDED]`) to Supervisor `browser`, `browser_mcp`, and `host_exec` calls tied to a managed folder or project session, not just Git slots.
+
 ## 4.10.0 — Session Fatigue & Claude-Code-Style Compact Handoff (`[HANDOFF_RECOMMENDED]`), Gemini.app iRPC Health Diagnostics & Opt-In Auto-Heal (2026-11-28)
 
 - **Session Fatigue & Compact Handoff Engine (`ag_v4_lib/session_handoff.py`, `ag_v4_lib/runner_v4.py`)**: Tracks per-project tool round-trips (`turn_count >= 20`) and cumulative receipt size (`>= 120 KB`) plus macOS `Gemini.app` old-chat lag (`ListConversationTurns > 2.5s` or `ScrollPerf hitchRatio > 400ms/s`). Automatically injects a throttled `[HANDOFF_RECOMMENDED]` cue (every 5 turns on text receipts; structured `handoff_recommended` JSON on `project_task` replies) and provides 1-click **Compact Handoff (`compact-handoff`)** that captures a safety snapshot, refreshes `SESSION_LEDGER.md` & `ctl/NEXT_CHAT_PROMPT.md`, resets the turn counter, copies a dense resume prompt to clipboard, and focuses `Gemini.app` for instant `Cmd+N` → `Cmd+V`.
