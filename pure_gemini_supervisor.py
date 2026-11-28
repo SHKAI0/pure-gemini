@@ -60,6 +60,7 @@ def main() -> None:
         # and can execute `plan_unlock` directly without the untrusted AI challenge flow.
         if act == "plan_unlock" and not str(parsed_p.get("unlock_code") or "").strip():
             from ag_v4_lib.harness_control import set_plan_mode
+            from ag_v4_lib.platform_compat import IS_WINDOWS
 
             res = set_plan_mode(
                 ws_root,
@@ -69,10 +70,10 @@ def main() -> None:
                 reason=str(parsed_p.get("reason") or ""),
                 ttl_minutes=int(parsed_p.get("ttl_minutes") or 0),
             )
-            out = json.dumps(res, ensure_ascii=False, indent=2)
+            out = json.dumps(res, ensure_ascii=IS_WINDOWS, indent=2)
             rc = 0 if res.get("ok") else 1
             if args.json_out:
-                print(json.dumps({"rc": rc, "action": act, "output": out}, ensure_ascii=False, indent=2))
+                print(json.dumps({"rc": rc, "action": act, "output": out}, ensure_ascii=IS_WINDOWS, indent=2))
             else:
                 print(out)
             sys.exit(rc)

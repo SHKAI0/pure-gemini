@@ -1230,27 +1230,48 @@ class DesktopService:
         p = Path(folder)
         if not p.is_dir():
             return _reply(False, f'所选目录不存在：{p}')
-        from .git_ops import parse_porcelain_z
-        from .project_entry import ProjectEntry
+        from .git_ops import parse_porcelain_z, sh_git
+        from .platform_compat import IS_WINDOWS
         if (p / '.git').exists():
-            insp = ProjectEntry(self.paths).inspect(p)
-            if insp.get('ok'):
-                proj_info = dict(insp.get('project') or {})
-                dirty_files = [rel for _, rel, _ in parse_porcelain_z(p, untracked_all=False) if rel] if proj_info.get('dirty') else []
-                return _reply(
-                    True,
-                    insp.get('message', ''),
-                    folder_info={
-                        'kind': 'git_slot',
-                        'name': str(proj_info.get('name') or p.name),
-                        'path': str(p),
-                        'dirty': bool(proj_info.get('dirty', False)),
-                        'dirty_count': len(dirty_files),
-                        'dirty_files': dirty_files[:12],
-                        'exists': bool(proj_info.get('exists', False)),
-                    },
-                )
-            return _reply(False, str(insp.get('message') or '无法核实 Git 仓库。'))
+            if not IS_WINDOWS and Path('/usr/bin/git').exists():
+                from .project_entry import ProjectEntry
+                insp = ProjectEntry(self.paths).inspect(p)
+                if insp.get('ok'):
+                    proj_info = dict(insp.get('project') or {})
+                    dirty_files = [rel for _, rel, _ in parse_porcelain_z(p, untracked_all=False) if rel] if proj_info.get('dirty') else []
+                    return _reply(
+                        True,
+                        insp.get('message', ''),
+                        folder_info={
+                            'kind': 'git_slot',
+                            'name': str(proj_info.get('name') or p.name),
+                            'path': str(p),
+                            'dirty': bool(proj_info.get('dirty', False)),
+                            'dirty_count': len(dirty_files),
+                            'dirty_files': dirty_files[:12],
+                            'exists': bool(proj_info.get('exists', False)),
+                        },
+                    )
+                return _reply(False, str(insp.get('message') or '无法核实 Git 仓库。'))
+            # Cross-platform Git inspection fallback (Windows / non-standard git prefix)
+            rc_top, top_out = sh_git(['rev-parse', '--show-toplevel'], cwd=p)
+            rc_head, _ = sh_git(['rev-parse', '--verify', 'HEAD^{commit}'], cwd=p)
+            if rc_top != 0 or not top_out.strip() or rc_head != 0:
+                return _reply(False, '无法核实 Git 仓库根目录或已提交的 HEAD；请先完成首次提交。')
+            dirty_files = [rel for _, rel, _ in parse_porcelain_z(p, untracked_all=False) if rel]
+            return _reply(
+                True,
+                f'已识别 Git 仓库「{p.name}」。',
+                folder_info={
+                    'kind': 'git_slot',
+                    'name': p.name,
+                    'path': str(p),
+                    'dirty': bool(dirty_files),
+                    'dirty_count': len(dirty_files),
+                    'dirty_files': dirty_files[:12],
+                    'exists': False,
+                },
+            )
         return _reply(
             True,
             f'将按普通文件夹安全纳管「{p.name}」。',

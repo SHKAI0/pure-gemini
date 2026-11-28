@@ -166,8 +166,8 @@ def _mark_changed(directory):
 
 def _publish_record(directory, name, record):
     record["updated_at"] = time.time()
-    atomic_write_json(directory / (name + ".json"), record)
     _mark_changed(directory)
+    atomic_write_json(directory / (name + ".json"), record)
 
 
 def project_task_change_token(state_dir: Path) -> str:
@@ -294,7 +294,15 @@ def _public(record, *, directory: Path | None = None):
     if directory is not None and record.get("state") in (set(_ACTIVE) | {"exited", "failed", "timed_out"}):
         name = record.get("name")
         if isinstance(name, str) and name in _TIMEOUTS:
-            log_text = _read(directory / (name + ".log"), _TAIL).decode(errors="replace")
+            log_text = ""
+            log_path = directory / (name + ".log")
+            for _attempt in range(2):
+                try:
+                    log_text = _read(log_path, _TAIL).decode(errors="replace")
+                    break
+                except (OSError, ValueError):
+                    if _attempt == 0:
+                        time.sleep(0.005)
             prog = parse_task_progress(log_text, started_at=record.get("started_at"))
             if prog is not None:
                 data["progress"] = prog

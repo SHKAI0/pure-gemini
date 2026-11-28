@@ -103,6 +103,9 @@ class TestV4110Upgrade(unittest.TestCase):
                 self.assertTrue(is_plan_mode_blocked(st, "demo")[0])
 
                 # 6. Direct host CLI (`pure_gemini_supervisor.py call --action plan_unlock`, e.g. Windows Tray) unlocks directly
+                cli_env = dict(os.environ)
+                cli_env["PYTHONUTF8"] = "1"
+                cli_env["PYTHONIOENCODING"] = "utf-8"
                 cli_proc = subprocess.run(
                     [
                         sys.executable,
@@ -121,9 +124,12 @@ class TestV4110Upgrade(unittest.TestCase):
                     ],
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=cli_env,
                     timeout=30,
                 )
-                self.assertEqual(cli_proc.returncode, 0, cli_proc.stdout + cli_proc.stderr)
+                self.assertEqual(cli_proc.returncode, 0, (cli_proc.stdout or "") + (cli_proc.stderr or ""))
                 self.assertFalse(is_plan_mode_blocked(st, "demo")[0])
 
                 # 7. Direct macOS DesktopService unlocks directly without challenge
