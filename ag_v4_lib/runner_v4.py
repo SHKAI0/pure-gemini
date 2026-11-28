@@ -882,8 +882,9 @@ class V4Runner:
             pass
         if prev_snap is None:
             return rc, body
-        # Attach cleanly: JSON field for JSON project_task replies, footer line for text receipts
-        if action == "project_task" and isinstance(body, str) and body.lstrip().startswith("{"):
+        # Attach cleanly: structured JSON field for ANY JSON dict reply, never corrupt JSON with trailing text
+        stripped = body.lstrip() if isinstance(body, str) else ""
+        if stripped.startswith(("{", "[")):
             try:
                 parsed = json.loads(body)
                 if isinstance(parsed, dict):
@@ -893,6 +894,7 @@ class V4Runner:
                         "zero_edits": len(changed_files) == 0,
                     }
                     return rc, json.dumps(parsed, ensure_ascii=False)
+                return rc, body
             except ValueError:
                 pass
         if changed_files:
@@ -974,12 +976,49 @@ class V4Runner:
                 body = warning + body
         return rc, body
 
+    def _apply_session_fatigue_guard(self, payload: dict, rc: int, body: str) -> tuple[int, str]:
+        action = str(payload.get("action", "")).strip()
+        if action in {"ping", "desktop_health", "ledger_read", "ledger_update", "status", "task_summary", ""}:
+            return rc, body
+        if action == "project_task" and str(payload.get("op", "")).strip().lower() in {"logs", "list"}:
+            return rc, body
+        try:
+            from .session_handoff import record_session_turn
+            rec = record_session_turn(
+                self.state,
+                action=action,
+                receipt_bytes=len(body.encode("utf-8", "ignore")) if isinstance(body, str) else 0,
+            )
+        except Exception:
+            return rc, body
+        if not rec.get("should_remind") or not rec.get("footer"):
+            return rc, body
+        stripped = body.lstrip() if isinstance(body, str) else ""
+        if stripped.startswith(("{", "[")):
+            try:
+                parsed = json.loads(body)
+                if isinstance(parsed, dict):
+                    parsed["handoff_recommended"] = {
+                        "turn_count": rec["turn_count"],
+                        "receipt_bytes": rec["receipt_bytes"],
+                        "reasons": rec["reasons"],
+                        "message": rec["footer"],
+                    }
+                    return rc, json.dumps(parsed, ensure_ascii=False)
+                return rc, body
+            except ValueError:
+                pass
+        if isinstance(body, str) and "[HANDOFF_RECOMMENDED]" not in body:
+            body = (body.rstrip() + "\n" + rec["footer"]) if body.strip() else rec["footer"]
+        return rc, body
+
     def execute_payload(self, req_id: str, payload: dict) -> tuple[int, str]:
         try:
             with operation_lease(self.state_root, str(payload.get('action', 'unknown'))):
                 rc, body = self._execute_payload(req_id, payload)
                 rc, body = self._record_change_delta(payload, rc, body)
-                return self._apply_no_change_loop_guard(payload, rc, body)
+                rc, body = self._apply_no_change_loop_guard(payload, rc, body)
+                return self._apply_session_fatigue_guard(payload, rc, body)
         except ActivityError as exc:
             return 75, f"MAINTENANCE_BUSY: {exc}"
 

@@ -1,4 +1,4 @@
-# Pure-Gemini (V4.9.1)
+# Pure-Gemini (V4.10.0)
 
 [![CI](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml/badge.svg)](https://github.com/SHKAI0/pure-gemini/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/SHKAI0/pure-gemini)](https://github.com/SHKAI0/pure-gemini/releases/latest)
@@ -84,7 +84,7 @@ Prompt rules alone cannot stop the 5 most common failure modes of autonomous AI 
 
 ### Option A: Gemini Desktop + macOS Menu-Bar Companion
 
-1. Download `PureGemini-4.9.1-macos-<arch>.zip` (`arm64` or `x86_64`, bundling Python 3.13 + `agent-browser` + Core Skill ZIP) from [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest). Because this open-source build is ad-hoc signed, run `xattr -dr com.apple.quarantine PureGemini.app` once before opening, then click **Install** → **Doctor**.
+1. Download `PureGemini-4.10.0-macos-<arch>.zip` (`arm64` or `x86_64`, bundling Python 3.13 + `agent-browser` + Core Skill ZIP) from [GitHub Releases](https://github.com/SHKAI0/pure-gemini/releases/latest). Because this open-source build is ad-hoc signed, run `xattr -dr com.apple.quarantine PureGemini.app` once before opening, then click **Install** → **Doctor**.
 2. Click **📦 Export Skill ZIP** in the menu bar and drag `pure-gemini-v4-skill.zip` into Gemini Desktop's **Skills Manager**; click **📂 Open ag-workspaces** and connect `~/ag-workspaces` in **Connected Folders**.
 3. Open a project from the menu bar, copy its per-project resume prompt, and toggle per-project Plan Mode / 30-minute timed unlocks as needed.
 

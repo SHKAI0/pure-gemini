@@ -2267,6 +2267,16 @@ class GlobalSupervisor:
                 self.write_supervisor_handoff()
         except Exception:
             pass
+        try:
+            now_mono = time.monotonic()
+            if now_mono - float(getattr(self, "_last_gemini_health_check", 0.0)) >= 30.0:
+                self._last_gemini_health_check = now_mono
+                from .gemini_health import maybe_auto_heal_gemini
+                heal = maybe_auto_heal_gemini(self.st_root)
+                if heal.get("triggered"):
+                    self.log_audit("auto_heal", "gemini_reconnect", 0, "Auto-restarted wedged Gemini.app (iRPC code=4)")
+        except Exception:
+            pass
         self.refresh_registered_task_summaries()
         ordinary = []
         health_count = 0

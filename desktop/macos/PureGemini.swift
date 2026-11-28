@@ -11,6 +11,9 @@ private enum Action: String {
     case chromeConnect = "chrome-connect"
     case chromeBetaConnect = "chrome-beta-connect"
     case resumePrompt = "resume-prompt"
+    case compactHandoff = "compact-handoff"
+    case geminiReconnect = "gemini-reconnect"
+    case geminiAutoHealToggle = "gemini-auto-heal-toggle"
     case projectOpen = "project-open"
     case setup = "setup-status"
     case planToggle = "plan-toggle"
@@ -41,6 +44,9 @@ private enum Action: String {
         case .chromeConnect: return "连接日常 Chrome"
         case .chromeBetaConnect: return "连接 Chrome Beta"
         case .resumePrompt: return "复制续接口令"
+        case .compactHandoff: return "一键无损换窗交接"
+        case .geminiReconnect: return "重启 Gemini 修复卡死"
+        case .geminiAutoHealToggle: return "切换 Gemini 自动修复"
         case .projectOpen: return "进入项目…"
         case .setup: return "接入设置…"
         case .planToggle: return "切换只读锁"
@@ -59,9 +65,9 @@ private enum Action: String {
     var timeout: TimeInterval {
         switch self {
         case .status: return 8
-        case .doctor, .connection, .connectionTest, .resumePrompt, .setup, .secretList, .secretSet, .secretDelete: return 15
-        case .pause, .resume, .planToggle, .planLock, .planUnlock, .snapshotCreate: return 30
-        case .checkUpdates, .browserOpen: return 45
+        case .doctor, .connection, .connectionTest, .resumePrompt, .geminiAutoHealToggle, .setup, .secretList, .secretSet, .secretDelete: return 15
+        case .pause, .resume, .planToggle, .planLock, .planUnlock, .snapshotCreate, .geminiReconnect: return 30
+        case .checkUpdates, .browserOpen, .compactHandoff: return 45
         case .chromeConnect, .chromeBetaConnect, .projectOpen, .undoTurn, .folderAdopt, .folderSyncBack: return 90
         case .install, .repair, .rollback: return 120
         case .update: return 420
@@ -73,6 +79,34 @@ private struct Component: Decodable {
     let state: String?
     let message: String?
     let version: String?
+}
+
+private struct SessionFatigue: Decodable {
+    let turnCount: Int?
+    let receiptBytes: Int?
+    let recommended: Bool?
+    let label: String?
+
+    enum CodingKeys: String, CodingKey {
+        case recommended, label
+        case turnCount = "turn_count"
+        case receiptBytes = "receipt_bytes"
+    }
+}
+
+private struct GeminiHealth: Decodable {
+    let state: String?
+    let wedged: Bool?
+    let lagging: Bool?
+    let rpcCode4Count: Int?
+    let autoHealEnabled: Bool?
+    let message: String?
+
+    enum CodingKeys: String, CodingKey {
+        case state, wedged, lagging, message
+        case rpcCode4Count = "rpc_code4_count"
+        case autoHealEnabled = "auto_heal_enabled"
+    }
 }
 
 private struct ManagedProject: Decodable {
@@ -88,6 +122,7 @@ private struct ManagedProject: Decodable {
     let hasSnapshot: Bool?
     let latestSnapshotAt: String?
     let currentStep: String?
+    let sessionFatigue: SessionFatigue?
 
     enum CodingKeys: String, CodingKey {
         case name, kind
@@ -101,6 +136,7 @@ private struct ManagedProject: Decodable {
         case hasSnapshot = "has_snapshot"
         case latestSnapshotAt = "latest_snapshot_at"
         case currentStep = "current_step"
+        case sessionFatigue = "session_fatigue"
     }
 }
 
@@ -120,6 +156,7 @@ private struct Status: Decodable {
     let installation: Component?
     let service: Component?
     let gemini: Component?
+    let geminiHealth: GeminiHealth?
     let browser: Component?
     let userChrome: Component?
     let userChromeBeta: Component?
@@ -131,6 +168,7 @@ private struct Status: Decodable {
 
     enum CodingKeys: String, CodingKey {
         case version, installation, service, gemini, browser, projects, activity, connection, update
+        case geminiHealth = "gemini_health"
         case userChrome = "user_chrome"
         case userChromeBeta = "user_chrome_beta"
         case planMode = "plan_mode"
@@ -213,8 +251,11 @@ private enum Helper {
             return arguments.count == 2 && arguments[0] == "--repo"
         case .folderAdopt:
             return arguments.count == 2 && arguments[0] == "--folder"
-        case .resumePrompt, .planToggle, .undoTurn, .folderSyncBack:
+        case .resumePrompt, .compactHandoff, .planToggle, .planLock, .snapshotCreate, .undoTurn, .folderSyncBack:
             return arguments.count == 2 && arguments[0] == "--project"
+        case .planUnlock:
+            return (arguments.count == 2 && arguments[0] == "--project")
+                || (arguments.count == 4 && arguments[0] == "--project" && arguments[2] == "--ttl-minutes")
         case .secretList:
             return arguments.count == 2 && arguments[0] == "--scope"
         case .secretSet:
@@ -537,6 +578,10 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private let undoSubmenu = NSMenu()
     private var resumeSubmenuItem: NSMenuItem?
     private let resumeSubmenu = NSMenu()
+    private var handoffSubmenuItem: NSMenuItem?
+    private let handoffSubmenu = NSMenu()
+    private var geminiHealthSubmenuItem: NSMenuItem?
+    private let geminiHealthSubmenu = NSMenu()
     private var syncBackSubmenuItem: NSMenuItem?
     private let syncBackSubmenu = NSMenu()
     private var secretVaultMenuItem: NSMenuItem?
@@ -605,9 +650,15 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         let undoRoot = menu.addItem(withTitle: "↩️ 一键撤销本轮改动", action: nil, keyEquivalent: "")
         undoRoot.submenu = undoSubmenu
         undoSubmenuItem = undoRoot
+        let handoffRoot = menu.addItem(withTitle: "✨ 一键无损换窗交接", action: nil, keyEquivalent: "")
+        handoffRoot.submenu = handoffSubmenu
+        handoffSubmenuItem = handoffRoot
         let resumeRoot = menu.addItem(withTitle: "📋 复制续接口令", action: nil, keyEquivalent: "")
         resumeRoot.submenu = resumeSubmenu
         resumeSubmenuItem = resumeRoot
+        let geminiHealthRoot = menu.addItem(withTitle: "🩺 Gemini 客户端连接", action: nil, keyEquivalent: "")
+        geminiHealthRoot.submenu = geminiHealthSubmenu
+        geminiHealthSubmenuItem = geminiHealthRoot
         let syncRoot = menu.addItem(withTitle: "同步导入目录回原处", action: nil, keyEquivalent: "")
         syncRoot.submenu = syncBackSubmenu
         syncBackSubmenuItem = syncRoot
@@ -762,6 +813,23 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         } else {
             run(.resumePrompt, arguments: ["--project", proj])
         }
+    }
+
+    @objc private func compactHandoffProject(_ sender: NSMenuItem) {
+        let proj = (sender.representedObject as? String) ?? ""
+        if proj.isEmpty {
+            run(.compactHandoff)
+        } else {
+            run(.compactHandoff, arguments: ["--project", proj])
+        }
+    }
+
+    @objc private func reconnectGeminiFromMenu() {
+        run(.geminiReconnect)
+    }
+
+    @objc private func toggleGeminiAutoHealFromMenu() {
+        run(.geminiAutoHealToggle)
     }
 
     @objc private func undoProjectTurn(_ sender: NSMenuItem) {
@@ -938,6 +1006,63 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
                 snapshotSubmenu.addItem(item)
             }
         }
+
+        // 3a. Compact Handoff Submenu (Snapshot + Compact Prompt + Reset Fatigue + Focus Gemini)
+        handoffSubmenu.removeAllItems()
+        let overviewHandoff = NSMenuItem(
+            title: "✨ 全局无损换窗交接（打包并复制 → Cmd+N / Cmd+V）",
+            action: #selector(compactHandoffProject(_:)),
+            keyEquivalent: ""
+        )
+        overviewHandoff.target = self
+        overviewHandoff.representedObject = ""
+        overviewHandoff.isEnabled = idle
+        handoffSubmenu.addItem(overviewHandoff)
+        if !activeProjects.isEmpty {
+            handoffSubmenu.addItem(.separator())
+            for proj in activeProjects {
+                let fat = proj.sessionFatigue
+                let turns = fat?.turnCount ?? 0
+                let rec = fat?.recommended == true
+                let tag = rec ? "🟡 建议换窗" : (turns > 0 ? "\(turns) 轮" : "就绪")
+                let item = NSMenuItem(
+                    title: "✨ \(proj.name)（\(tag) · 打快照并重置计数）",
+                    action: #selector(compactHandoffProject(_:)),
+                    keyEquivalent: ""
+                )
+                item.target = self
+                item.representedObject = proj.name
+                item.isEnabled = idle
+                handoffSubmenu.addItem(item)
+            }
+        }
+
+        // 3b. Gemini Client Connection Health & Auto-Heal Submenu
+        geminiHealthSubmenu.removeAllItems()
+        let gh = status?.geminiHealth
+        let ghMsg = readable(gh?.message, limit: 64)
+        let ghInfo = NSMenuItem(title: ghMsg.isEmpty ? "状态：正在监测 Gemini 客户端" : ghMsg, action: nil, keyEquivalent: "")
+        ghInfo.isEnabled = false
+        geminiHealthSubmenu.addItem(ghInfo)
+        geminiHealthSubmenu.addItem(.separator())
+        let reconnectItem = NSMenuItem(
+            title: "🔄 重启 Gemini 修复卡死（重建长连接）",
+            action: #selector(reconnectGeminiFromMenu),
+            keyEquivalent: ""
+        )
+        reconnectItem.target = self
+        reconnectItem.isEnabled = idle
+        geminiHealthSubmenu.addItem(reconnectItem)
+        let autoHealOn = gh?.autoHealEnabled == true
+        let autoHealItem = NSMenuItem(
+            title: "⚡ 自动修复僵死的 Gemini（默认关）",
+            action: #selector(toggleGeminiAutoHealFromMenu),
+            keyEquivalent: ""
+        )
+        autoHealItem.target = self
+        autoHealItem.state = autoHealOn ? .on : .off
+        autoHealItem.isEnabled = idle
+        geminiHealthSubmenu.addItem(autoHealItem)
 
         // 3. Resume Prompt Submenu (Active top + Archived folded)
         resumeSubmenu.removeAllItems()
@@ -1250,6 +1375,17 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
                     let copied = NSPasteboard.general.setString(details, forType: .string)
                     setNotice(summary + (copied ? " 开场说明已复制，可粘贴到 Gemini。" : " 请在说明窗口手动复制。"))
                     showDetails(title: "项目接入说明", details: details)
+                } else if action == .compactHandoff {
+                    if let details = reply.details, !details.isEmpty, details.utf8.count <= 32 * 1024 {
+                        NSPasteboard.general.clearContents()
+                        let copied = NSPasteboard.general.setString(details, forType: .string)
+                        setNotice(copied ? "\(summary) 已切换至 Gemini，按 Cmd+N 后 Cmd+V 粘贴继续。" : summary)
+                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.GeminiMacOS") {
+                            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
+                        } else if window?.isVisible == true {
+                            showDetails(title: "无损换窗交接口令", details: details)
+                        }
+                    }
                 } else if action == .resumePrompt || action == .folderAdopt {
                     if let details = reply.details, !details.isEmpty, details.utf8.count <= 32 * 1024 {
                         NSPasteboard.general.clearContents()
@@ -1328,10 +1464,20 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             activity.set(.unknown)
         }
         let isPlanLocked = status?.planMode?.state == "locked"
+        let ghState = status?.geminiHealth?.state ?? ""
+        let fatiguedProject = (status?.projects ?? []).first { $0.isArchived != true && $0.sessionFatigue?.recommended == true }
         planSubmenuItem?.title = isPlanLocked ? "🔒 只读讨论锁（已锁定 · 点此放行）" : "🔓 只读讨论锁（按项目 / 限时放行）"
+        handoffSubmenuItem?.title = fatiguedProject != nil
+            ? "🟡 一键无损换窗交接（建议：\(fatiguedProject!.name)）"
+            : "✨ 一键无损换窗交接"
+        geminiHealthSubmenuItem?.title = ghState == "wedged"
+            ? "⚠️ Gemini 客户端连接（长连接僵死 · 点此修复）"
+            : (ghState == "lagging" ? "🟡 Gemini 客户端连接（老对话较卡）" : "🩺 Gemini 客户端连接")
         buttons[.planToggle]?.title = isPlanLocked ? "🔓 解锁执行" : "🔒 只读讨论锁"
         if let state = status?.service?.state, let presentation = states[state] {
             var tags: [String] = []
+            if ghState == "wedged" { tags.append("⚠️Gemini僵死") }
+            else if let fp = fatiguedProject { tags.append("🟡建议换窗(\(fp.name))") }
             if isPlanLocked { tags.append("🔒只读锁") }
             if status?.userChrome?.state == "ready" { tags.append("Chrome已连") }
             if status?.userChromeBeta?.state == "ready" { tags.append("Beta已连") }

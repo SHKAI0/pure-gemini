@@ -143,11 +143,18 @@ class DashboardApp:
                     active_tasks.append(item)
         except Exception:
             pass
+        session_fatigue = None
+        try:
+            from .session_handoff import read_session_fatigue
+            session_fatigue = read_session_fatigue(state)
+        except Exception:
+            session_fatigue = None
         return {
             "plan_locked": plan_locked,
             "retry_loop_streak": loop_streak,
             "last_change_delta": last_delta,
             "active_tasks": active_tasks,
+            "session_fatigue": session_fatigue,
         }
 
     def overview(self) -> dict:
@@ -169,9 +176,16 @@ class DashboardApp:
                 warnings.append({"slot": name, "error": str(exc)[:400]})
         policy = read_json(self.st_root, self.st_root / "_supervisor" / "host_policy.json")
         ensure_safe_ctl_path(self.st_root, self.st_root / "_supervisor" / "supervisor.lock")
+        gemini_health = None
+        try:
+            from .gemini_health import inspect_gemini_health
+            gemini_health = inspect_gemini_health(self.st_root)
+        except Exception:
+            gemini_health = None
         return {"version": __version__, "supervisor_running": GlobalSupervisor.is_supervisor_lock_held(self.st_root),
                 "policy": policy.get("policy_mode", "unknown"), "workspaces_root": str(self.ws_root),
                 "slots": rows, "jobs": self.jobs(), "warnings": warnings,
+                "gemini_health": gemini_health,
                 "client_activity": "not_observed", "browser_integration": "not_configured"}
 
     def slot_detail(self, slot: str) -> dict:

@@ -303,7 +303,10 @@ DASHBOARD_HTML = r'''<!doctype html>
   function renderConnection() {
     $('connectionDot').className = 'dot ' + (state.connected ? 'good' : 'bad');
     $('connectionText').textContent = state.connected ? '本地面板已连接' : '本地面板离线';
-    $('supervisorText').textContent = state.overview && state.overview.supervisor_running ? 'Supervisor 运行中' : 'Supervisor 未运行';
+    const supLabel = state.overview && state.overview.supervisor_running ? 'Supervisor 运行中' : 'Supervisor 未运行';
+    const gh = state.overview && state.overview.gemini_health;
+    const ghTag = gh && gh.state === 'wedged' ? ' · ⚠️ Gemini长连接僵死' : gh && gh.state === 'lagging' ? ' · 🟡 Gemini老对话较卡' : '';
+    $('supervisorText').textContent = supLabel + ghTag;
     updateButtons();
   }
   function updateButtons() {
@@ -328,6 +331,7 @@ DASHBOARD_HTML = r'''<!doctype html>
       title.append(el('span', 'dot ' + (status === 'PASS' && slot.verify_current === true ? 'good' : status.includes('FAIL') ? 'bad' : status === 'STALE' ? 'warn' : '')), el('span', 'slot-name', (slot.plan_locked ? '🔒 ' : '') + slot.slot));
       const subParts = [slot.branch || '分支待确认'];
       if (slot.retry_loop_streak >= 3) subParts.push('⚠️ 空转 x' + slot.retry_loop_streak);
+      if (slot.session_fatigue && slot.session_fatigue.recommended) subParts.push('🟡 建议换新窗(' + slot.session_fatigue.turn_count + '轮)');
       const runningTask = (slot.active_tasks || []).find(t => t.progress && t.progress.label);
       if (runningTask) subParts.push(runningTask.name + ' ' + runningTask.progress.label);
       else if (status === 'RECORDED_PASS') subParts.push('上次通过，待核对');
@@ -363,6 +367,8 @@ DASHBOARD_HTML = r'''<!doctype html>
     const delta = row.last_change_delta;
     const runnerNotes = [];
     if (row.retry_loop_streak >= 3) runnerNotes.push('⚠️ 无改动空转 x' + row.retry_loop_streak);
+    if (row.session_fatigue && row.session_fatigue.recommended) runnerNotes.push('🟡 建议无损换窗（' + row.session_fatigue.label + '）');
+    else if (row.session_fatigue && row.session_fatigue.turn_count > 0) runnerNotes.push('会话 ' + row.session_fatigue.turn_count + ' 轮');
     if (activeTask) runnerNotes.push(activeTask.name + ': ' + activeTask.progress.label);
     else if (delta && delta.has_baseline) runnerNotes.push(delta.zero_edits ? '上轮至今 0 文件改动' : ('上轮至今改动 ' + delta.changed_count + ' 个文件'));
     $('runnerNote').textContent = runnerNotes.length ? runnerNotes.join(' · ') : '客户端接入未验证';

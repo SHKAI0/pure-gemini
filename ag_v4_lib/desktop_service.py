@@ -34,6 +34,8 @@ from .harness_control import (
     undo_last_turn,
 )
 from .secret_vault import delete_secret, list_secret_keys, set_secret, set_secrets_from_dotenv
+from .gemini_health import get_auto_heal_config, inspect_gemini_health, reconnect_gemini_app, set_auto_heal_enabled
+from .session_handoff import prepare_compact_handoff, read_session_fatigue
 from .user_chrome_bridge import connect_user_chrome, user_browser_status
 from .connection_probe import begin_probe, probe_status
 from .desktop_state import DesktopPaths, gemini_metadata, read_state
@@ -412,10 +414,13 @@ class DesktopService:
                 'has_snapshot': p['has_snapshot'],
                 'latest_snapshot_at': p['latest_snapshot_at'],
                 'current_step': str((p.get('ledger') or {}).get('current_step') or ''),
+                'session_fatigue': read_session_fatigue(Path(p['state_dir'])),
             }
             for p in projects_raw[:24]
         ]
+        gemini_health = inspect_gemini_health(self.paths.state_root, home=self.paths.home)
         return dict(version=version, service=service, installation=installation, gemini=gemini,
+                    gemini_health=gemini_health,
                     browser=browser_status(self.paths.state_root),
                     user_browser=user_browser_status(self.paths.state_root, home=self.paths.home),
                     user_chrome=user_browser_status(self.paths.state_root, home=self.paths.home, channel='chrome'),
@@ -462,7 +467,14 @@ class DesktopService:
             healthy = False
         if healthy:
             status['service']['message'] = '已收到当前 LaunchAgent 进程的实时响应。'
-        return _reply(healthy, '本地服务已通过实时诊断。' if healthy else '本地服务尚未通过实时诊断。', status=status)
+        gh = status.get('gemini_health') or {}
+        extra_details = str(gh.get('message') or '') if gh.get('state') in {'wedged', 'lagging'} else None
+        return _reply(
+            healthy,
+            '本地服务已通过实时诊断。' if healthy else '本地服务尚未通过实时诊断。',
+            status=status,
+            **({'details': extra_details} if extra_details else {}),
+        )
 
     def setup_status(self) -> dict:
         diagnostic = self.doctor()
@@ -1129,6 +1141,40 @@ class DesktopService:
         )
         return _reply(bool(res.get('ok')), str(res.get('message', '')), details=res.get('details'), project=res.get('project', ''), status=self.status())
 
+    def compact_handoff(self, project: str = '') -> dict:
+        ws = ensure_safe_ctl_path(self.paths.home, self.paths.ws_root)
+        uc = user_browser_status(self.paths.state_root, home=self.paths.home, channel='chrome')
+        ub = user_browser_status(self.paths.state_root, home=self.paths.home, channel='chrome_beta')
+        res = prepare_compact_handoff(
+            ws,
+            self.paths.state_root,
+            project_name=project,
+            chrome_ready=(uc.get('state') == 'ready'),
+            beta_ready=(ub.get('state') == 'ready'),
+        )
+        return _reply(
+            bool(res.get('ok')),
+            str(res.get('message', '')),
+            details=res.get('details'),
+            project=res.get('project', ''),
+            snapshot_id=res.get('snapshot_id', ''),
+            status=self.status(),
+        )
+
+    def gemini_reconnect(self) -> dict:
+        res = reconnect_gemini_app(gemini_app=self.gemini_app, preserve_focus=False, notify=False)
+        return _reply(bool(res.get('ok')), str(res.get('message', '')), status=self.status())
+
+    def gemini_auto_heal_toggle(self) -> dict:
+        cur = get_auto_heal_config(self.paths.state_root)
+        updated = set_auto_heal_enabled(self.paths.state_root, not bool(cur.get('enabled', False)))
+        msg = (
+            '已开启「自动修复僵死的 Gemini」（仅在外网畅通且连续 iRPC code=4 时自动重连）。'
+            if updated['enabled']
+            else '已关闭「自动修复僵死的 Gemini」（保留只读诊断与手动一键重启）。'
+        )
+        return _reply(True, msg, auto_heal=updated, status=self.status())
+
     def plan_lock(self, project: str = '', include_daemons: bool = False) -> dict:
         res = set_plan_mode(
             self.paths.ws_root,
@@ -1258,6 +1304,9 @@ class DesktopService:
                       'browser-open': self.browser_open, 'user-browser-connect': self.user_browser_connect,
                       'chrome-connect': self.chrome_connect, 'chrome-beta-connect': self.chrome_beta_connect,
                       'resume-prompt': lambda: self.resume_prompt(project=project),
+                      'compact-handoff': lambda: self.compact_handoff(project=project),
+                      'gemini-reconnect': self.gemini_reconnect,
+                      'gemini-auto-heal-toggle': self.gemini_auto_heal_toggle,
                       'plan-lock': lambda: self.plan_lock(project=project),
                       'plan-unlock': lambda: self.plan_unlock(project=project, ttl_minutes=ttl_minutes),
                       'plan-toggle': lambda: self.plan_toggle(project=project, ttl_minutes=ttl_minutes),
