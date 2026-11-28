@@ -57,7 +57,7 @@ jobs:
           git config --global user.name "CI Release"
           git config --global user.email "ci@users.noreply.github.com"
           $env:PYTHONWARNINGS = "error"
-          python -W error -m unittest tests/test_v4_windows_compat.py tests/test_v4_v480_upgrade.py tests/test_v4_v490_upgrade.py tests/test_v4_v4100_upgrade.py tests/test_v4_release_feed.py tests/test_v4_updates.py tests/test_v4_browser_mailbox.py -q
+          python -W error -m unittest tests/test_v4_windows_compat.py tests/test_v4_v480_upgrade.py tests/test_v4_v490_upgrade.py tests/test_v4_v4100_upgrade.py tests/test_v4_v4110_upgrade.py tests/test_v4_release_feed.py tests/test_v4_updates.py tests/test_v4_browser_mailbox.py -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell -ExecutionPolicy Bypass -File scripts\windows_tray.ps1 -DryRun | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

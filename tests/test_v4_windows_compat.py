@@ -46,9 +46,9 @@ from ag_v4_lib.ui_probe import probe_frontend_target
 
 class TestV4WindowsCompat(unittest.TestCase):
     def test_version_and_pyproject_windows_classifier(self) -> None:
-        self.assertEqual(ag_v4_lib.__version__, "4.10.1")
+        self.assertEqual(ag_v4_lib.__version__, "4.11.0")
         toml_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertIn('version = "4.10.1"', toml_txt)
+        self.assertIn('version = "4.11.0"', toml_txt)
         self.assertIn("Operating System :: Microsoft :: Windows", toml_txt)
         self.assertIn("pure-gemini-mcp", toml_txt)
 

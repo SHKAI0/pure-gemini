@@ -56,6 +56,26 @@ def main() -> None:
             print("ERROR: --action (or 'action' inside --payload) is required for `call` mode.", file=sys.stderr)
             sys.exit(2)
         parsed_p["action"] = act
+        # Direct local host CLI (e.g. human terminal or Windows Tray) owns private `state_root`
+        # and can execute `plan_unlock` directly without the untrusted AI challenge flow.
+        if act == "plan_unlock" and not str(parsed_p.get("unlock_code") or "").strip():
+            from ag_v4_lib.harness_control import set_plan_mode
+
+            res = set_plan_mode(
+                ws_root,
+                st_root,
+                False,
+                project_name=str(parsed_p.get("project") or parsed_p.get("slot") or ""),
+                reason=str(parsed_p.get("reason") or ""),
+                ttl_minutes=int(parsed_p.get("ttl_minutes") or 0),
+            )
+            out = json.dumps(res, ensure_ascii=False, indent=2)
+            rc = 0 if res.get("ok") else 1
+            if args.json_out:
+                print(json.dumps({"rc": rc, "action": act, "output": out}, ensure_ascii=False, indent=2))
+            else:
+                print(out)
+            sys.exit(rc)
         bridge = HarnessBridge(ws_root, st_root, default_slot=args.slot, policy_mode=args.policy)
         if args.slot and act not in {"slot_open", "slot_close", "slot_dispatch", "slot_list", "ping", "reload", "gh_status", "gh_create_private", "gh_push", "gh_pr_create", "host_exec"}:
             rc, out = bridge.call_slot(args.slot, parsed_p, timeout=args.timeout)

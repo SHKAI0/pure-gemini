@@ -15,6 +15,8 @@ private enum Action: String {
     case geminiReconnect = "gemini-reconnect"
     case geminiAutoHealToggle = "gemini-auto-heal-toggle"
     case projectOpen = "project-open"
+    case inspectAnyFolder = "inspect-any-folder"
+    case openAnyFolder = "open-any-folder"
     case setup = "setup-status"
     case planToggle = "plan-toggle"
     case planLock = "plan-lock"
@@ -44,19 +46,21 @@ private enum Action: String {
         case .chromeConnect: return "连接日常 Chrome"
         case .chromeBetaConnect: return "连接 Chrome Beta"
         case .resumePrompt: return "复制续接口令"
-        case .compactHandoff: return "一键无损换窗交接"
+        case .compactHandoff: return "换新对话继续"
         case .geminiReconnect: return "重启 Gemini 修复卡死"
         case .geminiAutoHealToggle: return "切换 Gemini 自动修复"
         case .projectOpen: return "进入项目…"
-        case .setup: return "接入设置…"
+        case .inspectAnyFolder: return "检查项目文件夹"
+        case .openAnyFolder: return "打开项目文件夹…"
+        case .setup: return "新手接入向导…"
         case .planToggle: return "切换只读锁"
         case .planLock: return "锁定项目"
         case .planUnlock: return "解锁项目"
         case .snapshotCreate: return "保存快照"
-        case .undoTurn: return "撤销本轮改动"
+        case .undoTurn: return "撤销刚才的改动"
         case .folderAdopt: return "纳管普通目录…"
-        case .folderSyncBack: return "同步回原目录"
-        case .secretList: return "密钥保险箱…"
+        case .folderSyncBack: return "同步改动回原目录"
+        case .secretList: return "API 密钥保险箱…"
         case .secretSet: return "保存密钥"
         case .secretDelete: return "删除密钥"
         }
@@ -65,10 +69,10 @@ private enum Action: String {
     var timeout: TimeInterval {
         switch self {
         case .status: return 8
-        case .doctor, .connection, .connectionTest, .resumePrompt, .geminiAutoHealToggle, .setup, .secretList, .secretSet, .secretDelete: return 15
+        case .doctor, .connection, .connectionTest, .resumePrompt, .geminiAutoHealToggle, .setup, .secretList, .secretSet, .secretDelete, .inspectAnyFolder: return 15
         case .pause, .resume, .planToggle, .planLock, .planUnlock, .snapshotCreate, .geminiReconnect: return 30
         case .checkUpdates, .browserOpen, .compactHandoff: return 45
-        case .chromeConnect, .chromeBetaConnect, .projectOpen, .undoTurn, .folderAdopt, .folderSyncBack: return 90
+        case .chromeConnect, .chromeBetaConnect, .projectOpen, .openAnyFolder, .undoTurn, .folderAdopt, .folderSyncBack: return 90
         case .install, .repair, .rollback: return 120
         case .update: return 420
         }
@@ -175,6 +179,22 @@ private struct Status: Decodable {
     }
 }
 
+private struct FolderInfo: Decodable {
+    let kind: String?
+    let name: String?
+    let path: String?
+    let dirty: Bool?
+    let dirtyCount: Int?
+    let dirtyFiles: [String]?
+    let exists: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case kind, name, path, dirty, exists
+        case dirtyCount = "dirty_count"
+        case dirtyFiles = "dirty_files"
+    }
+}
+
 private struct Reply: Decodable {
     let ok: Bool
     let message: String
@@ -182,9 +202,11 @@ private struct Reply: Decodable {
     let update: Component?
     let details: String?
     let setup: SetupSummary?
+    let folderInfo: FolderInfo?
 
     enum CodingKeys: String, CodingKey {
         case ok, message, status, update, details, setup
+        case folderInfo = "folder_info"
     }
 
     init(from decoder: Decoder) throws {
@@ -195,6 +217,7 @@ private struct Reply: Decodable {
         update = try values.decodeIfPresent(Component.self, forKey: .update)
         details = try? values.decode(String.self, forKey: .details)
         setup = try values.decodeIfPresent(SetupSummary.self, forKey: .setup)
+        folderInfo = try values.decodeIfPresent(FolderInfo.self, forKey: .folderInfo)
     }
 }
 
@@ -249,7 +272,7 @@ private enum Helper {
         switch action {
         case .projectOpen:
             return arguments.count == 2 && arguments[0] == "--repo"
-        case .folderAdopt:
+        case .folderAdopt, .inspectAnyFolder, .openAnyFolder:
             return arguments.count == 2 && arguments[0] == "--folder"
         case .resumePrompt, .compactHandoff, .planToggle, .planLock, .snapshotCreate, .undoTurn, .folderSyncBack:
             return arguments.count == 2 && arguments[0] == "--project"
@@ -567,9 +590,19 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private var instructions: NSWindow?
     private var instructionText = ""
     private var selectingProject = false
+    private var onboardingMenuItem: NSMenuItem?
+    private var openAnyFolderMenuItem: NSMenuItem?
     private var projectMenuItem: NSMenuItem?
     private var adoptFolderMenuItem: NSMenuItem?
     private var planToggleMenuItem: NSMenuItem?
+    private var toolsDrawerItem: NSMenuItem?
+    private let toolsDrawerMenu = NSMenu()
+    private var settingsDrawerItem: NSMenuItem?
+    private let settingsDrawerMenu = NSMenu()
+    private var browserSubmenuItem: NSMenuItem?
+    private let browserSubmenu = NSMenu()
+    private var browserOpenMenuItem: NSMenuItem?
+    private var checkUpdatesMenuItem: NSMenuItem?
     private var planSubmenuItem: NSMenuItem?
     private let planSubmenu = NSMenu()
     private var snapshotSubmenuItem: NSMenuItem?
@@ -613,6 +646,7 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             notifications.addObserver(self, selector: #selector(receiveShowRequest(_:)), name: Self.showRequest, object: identifier)
         }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.autosaveName = "PureGeminiStatusItem"
         if let button = item.button {
             let icon = NSImage(systemSymbolName: "bolt.circle", accessibilityDescription: "Pure Gemini")
             icon?.isTemplate = true
@@ -620,60 +654,107 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             button.toolTip = "Pure Gemini"
             button.setAccessibilityLabel("Pure Gemini")
         }
+        for sub in [toolsDrawerMenu, settingsDrawerMenu, browserSubmenu, planSubmenu, snapshotSubmenu, undoSubmenu, handoffSubmenu, resumeSubmenu, geminiHealthSubmenu, syncBackSubmenu] {
+            sub.autoenablesItems = false
+        }
+
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
+
+        // 0. Live status line
         menuStatus.isEnabled = false
         menu.addItem(menuStatus)
-        let show = menu.addItem(withTitle: "打开助手", action: #selector(showWindow), keyEquivalent: "")
-        show.target = self
-        let project = menu.addItem(withTitle: "进入项目…", action: #selector(chooseProject), keyEquivalent: "")
-        project.target = self
-        projectMenuItem = project
-        let adoptFolder = menu.addItem(withTitle: "纳管普通目录…", action: #selector(chooseFolderToAdopt), keyEquivalent: "")
-        adoptFolder.target = self
-        adoptFolderMenuItem = adoptFolder
-        let setup = menu.addItem(withTitle: "接入设置…", action: #selector(showSetup), keyEquivalent: "")
-        setup.target = self
-        setupMenuItem = setup
-        let exportSkill = menu.addItem(withTitle: "📦 导出核心技能包（上传 Gemini Skills）", action: #selector(exportSkillZipToDesktop), keyEquivalent: "")
-        exportSkill.target = self
-        let revealWs = menu.addItem(withTitle: "📂 打开工作区目录（挂进 Connected Folders）", action: #selector(revealWorkspacesInFinder), keyEquivalent: "")
-        revealWs.target = self
         menu.addItem(.separator())
-        let planToggle = menu.addItem(withTitle: "🔒 只读讨论锁（按项目 / 限时放行）", action: nil, keyEquivalent: "")
-        planToggle.submenu = planSubmenu
-        planSubmenuItem = planToggle
-        let snapRoot = menu.addItem(withTitle: "📸 立即保存快照", action: nil, keyEquivalent: "")
-        snapRoot.submenu = snapshotSubmenu
-        snapshotSubmenuItem = snapRoot
-        let undoRoot = menu.addItem(withTitle: "↩️ 一键撤销本轮改动", action: nil, keyEquivalent: "")
-        undoRoot.submenu = undoSubmenu
-        undoSubmenuItem = undoRoot
-        let handoffRoot = menu.addItem(withTitle: "✨ 一键无损换窗交接", action: nil, keyEquivalent: "")
+
+        // 1. First-time onboarding (auto-hides once installed + connected)
+        let onboarding = menu.addItem(withTitle: "🚀 新手 3 步接入 Gemini…", action: #selector(showSetup), keyEquivalent: "")
+        onboarding.target = self
+        onboardingMenuItem = onboarding
+
+        // 2. Unified smart folder opener (auto-detects Git repo vs plain folder)
+        let openAny = menu.addItem(withTitle: "📁 打开项目文件夹…", action: #selector(chooseAnyFolder), keyEquivalent: "")
+        openAny.target = self
+        openAnyFolderMenuItem = openAny
+
+        // 3. Compact handoff & anti-lag continuation
+        let handoffRoot = menu.addItem(withTitle: "✨ 换新对话继续（防卡顿）", action: nil, keyEquivalent: "")
         handoffRoot.submenu = handoffSubmenu
         handoffSubmenuItem = handoffRoot
-        let resumeRoot = menu.addItem(withTitle: "📋 复制续接口令", action: nil, keyEquivalent: "")
-        resumeRoot.submenu = resumeSubmenu
-        resumeSubmenuItem = resumeRoot
-        let geminiHealthRoot = menu.addItem(withTitle: "🩺 Gemini 客户端连接", action: nil, keyEquivalent: "")
-        geminiHealthRoot.submenu = geminiHealthSubmenu
-        geminiHealthSubmenuItem = geminiHealthRoot
-        let syncRoot = menu.addItem(withTitle: "同步导入目录回原处", action: nil, keyEquivalent: "")
-        syncRoot.submenu = syncBackSubmenu
-        syncBackSubmenuItem = syncRoot
-        let secretItem = menu.addItem(withTitle: "🔑 密钥保险箱…", action: #selector(openSecretVaultDialog), keyEquivalent: "")
+
+        menu.addItem(.separator())
+
+        // 4. Drawer 1: Tools & Safety
+        let undoRoot = toolsDrawerMenu.addItem(withTitle: "↩️ 撤销刚才的改动", action: nil, keyEquivalent: "")
+        undoRoot.submenu = undoSubmenu
+        undoSubmenuItem = undoRoot
+
+        let snapRoot = toolsDrawerMenu.addItem(withTitle: "📸 手动保存快照", action: nil, keyEquivalent: "")
+        snapRoot.submenu = snapshotSubmenu
+        snapshotSubmenuItem = snapRoot
+
+        let planToggle = toolsDrawerMenu.addItem(withTitle: "🔒 只读讨论锁（防 AI 改文件）", action: nil, keyEquivalent: "")
+        planToggle.submenu = planSubmenu
+        planSubmenuItem = planToggle
+
+        let secretItem = toolsDrawerMenu.addItem(withTitle: "🔑 API 密钥保险箱…", action: #selector(openSecretVaultDialog), keyEquivalent: "")
         secretItem.target = self
         secretVaultMenuItem = secretItem
-        menu.addItem(.separator())
-        let connectChrome = menu.addItem(withTitle: "连接日常 Chrome", action: #selector(connectDailyChromeFromMenu), keyEquivalent: "")
+
+        let syncRoot = toolsDrawerMenu.addItem(withTitle: "📤 同步改动回原目录", action: nil, keyEquivalent: "")
+        syncRoot.submenu = syncBackSubmenu
+        syncBackSubmenuItem = syncRoot
+
+        toolsDrawerMenu.addItem(.separator())
+
+        let connectChrome = browserSubmenu.addItem(withTitle: "连接日常 Chrome（已登录）", action: #selector(connectDailyChromeFromMenu), keyEquivalent: "")
         connectChrome.target = self
         connectChromeMenuItem = connectChrome
-        let connectBeta = menu.addItem(withTitle: "连接 Chrome Beta", action: #selector(connectChromeBetaFromMenu), keyEquivalent: "")
+        let connectBeta = browserSubmenu.addItem(withTitle: "连接 Chrome Beta（隔离）", action: #selector(connectChromeBetaFromMenu), keyEquivalent: "")
         connectBeta.target = self
         connectBetaMenuItem = connectBeta
+        let openDedicated = browserSubmenu.addItem(withTitle: "打开专用浏览器", action: #selector(openDedicatedBrowserFromMenu), keyEquivalent: "")
+        openDedicated.target = self
+        browserOpenMenuItem = openDedicated
+
+        let browserRoot = toolsDrawerMenu.addItem(withTitle: "🌐 连接 Chrome 浏览器", action: nil, keyEquivalent: "")
+        browserRoot.submenu = browserSubmenu
+        browserSubmenuItem = browserRoot
+
+        let geminiHealthRoot = toolsDrawerMenu.addItem(withTitle: "🩺 Gemini 卡死修复", action: nil, keyEquivalent: "")
+        geminiHealthRoot.submenu = geminiHealthSubmenu
+        geminiHealthSubmenuItem = geminiHealthRoot
+
+        let toolsItem = menu.addItem(withTitle: "🛠️ 工具与安全", action: nil, keyEquivalent: "")
+        toolsItem.submenu = toolsDrawerMenu
+        toolsDrawerItem = toolsItem
+
+        // 5. Drawer 2: Settings & Advanced
+        let setupInDrawer = settingsDrawerMenu.addItem(withTitle: "🚀 新手 3 步接入向导…", action: #selector(showSetup), keyEquivalent: "")
+        setupInDrawer.target = self
+        setupMenuItem = setupInDrawer
+
+        let exportSkill = settingsDrawerMenu.addItem(withTitle: "📦 导出技能包到桌面（Gemini Skills）", action: #selector(exportSkillZipToDesktop), keyEquivalent: "")
+        exportSkill.target = self
+
+        let revealWs = settingsDrawerMenu.addItem(withTitle: "📂 打开工作区目录（ag-workspaces）", action: #selector(revealWorkspacesInFinder), keyEquivalent: "")
+        revealWs.target = self
+
+        settingsDrawerMenu.addItem(.separator())
+
+        let show = settingsDrawerMenu.addItem(withTitle: "🪟 打开完整控制台（诊断 / 修复 / 更新）", action: #selector(showWindow), keyEquivalent: "")
+        show.target = self
+
+        let checkUpd = settingsDrawerMenu.addItem(withTitle: "🔄 检查更新", action: #selector(checkUpdatesFromMenu), keyEquivalent: "")
+        checkUpd.target = self
+        checkUpdatesMenuItem = checkUpd
+
+        let settingsItem = menu.addItem(withTitle: "⚙️ 设置与高级", action: nil, keyEquivalent: "")
+        settingsItem.submenu = settingsDrawerMenu
+        settingsDrawerItem = settingsItem
+
         menu.addItem(.separator())
-        let quit = menu.addItem(withTitle: "退出助手", action: #selector(quitCompanion), keyEquivalent: "q")
+        let quit = menu.addItem(withTitle: "退出 Pure Gemini", action: #selector(quitCompanion), keyEquivalent: "q")
         quit.target = self
         item.menu = menu
         statusItem = item
@@ -769,6 +850,16 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     @objc private func connectChromeBetaFromMenu() {
         _ = revealWindow()
         run(.chromeBetaConnect)
+    }
+
+    @objc private func openDedicatedBrowserFromMenu() {
+        _ = revealWindow()
+        run(.browserOpen)
+    }
+
+    @objc private func checkUpdatesFromMenu() {
+        _ = revealWindow()
+        run(.checkUpdates)
     }
 
     @objc private func copyResumePromptFromMenu() {
@@ -1010,7 +1101,7 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         // 3a. Compact Handoff Submenu (Snapshot + Compact Prompt + Reset Fatigue + Focus Gemini)
         handoffSubmenu.removeAllItems()
         let overviewHandoff = NSMenuItem(
-            title: "✨ 全局无损换窗交接（打包并复制 → Cmd+N / Cmd+V）",
+            title: "✨ 全局无损换窗交接（复制后按 Cmd+N / Cmd+V）",
             action: #selector(compactHandoffProject(_:)),
             keyEquivalent: ""
         )
@@ -1026,7 +1117,7 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
                 let rec = fat?.recommended == true
                 let tag = rec ? "🟡 建议换窗" : (turns > 0 ? "\(turns) 轮" : "就绪")
                 let item = NSMenuItem(
-                    title: "✨ \(proj.name)（\(tag) · 打快照并重置计数）",
+                    title: "✨ \(proj.name)（\(tag) · 打快照并换新窗）",
                     action: #selector(compactHandoffProject(_:)),
                     keyEquivalent: ""
                 )
@@ -1036,6 +1127,11 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
                 handoffSubmenu.addItem(item)
             }
         }
+        handoffSubmenu.addItem(.separator())
+        let resumeNested = NSMenuItem(title: "📋 仅复制续接口令（不重置计数）", action: nil, keyEquivalent: "")
+        resumeNested.submenu = resumeSubmenu
+        resumeSubmenuItem = resumeNested
+        handoffSubmenu.addItem(resumeNested)
 
         // 3b. Gemini Client Connection Health & Auto-Heal Submenu
         geminiHealthSubmenu.removeAllItems()
@@ -1192,30 +1288,30 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         version.textColor = .secondaryLabelColor
         let heading = NSStackView(views: [header, version])
         heading.alignment = .firstBaseline
-        let projectEntry = makeButton(.projectOpen)
-        projectEntry.toolTip = "选择本地 Git 仓库，创建或继续隔离工作区，并复制 Gemini 开场说明。"
-        let adoptEntry = makeButton(.folderAdopt)
-        adoptEntry.toolTip = "纳管任意非 Git 普通文件夹（如本地脚本或自动化目录），支持只读锁与 APFS 快照撤销。"
+        let openAnyEntry = makeButton(.openAnyFolder)
+        openAnyEntry.toolTip = "自动识别 Git 仓库（隔离工作区）或普通文件夹（安全纳管），并复制 Gemini 开场说明。"
+        let handoffEntry = makeButton(.compactHandoff)
+        handoffEntry.toolTip = "老对话变卡时一键打快照、整理紧凑交接口令并切到 Gemini 开新对话继续。"
         let rows = stack([service.view, planModeRow.view, gemini.view, connection.view, userChrome.view, userChromeBeta.view, browser.view, activity.view, update.view], spacing: 8)
         let planBtn = makeButton(.planToggle)
         planBtn.toolTip = "一键切换系统级只读讨论锁（macOS chflags uchg）；解锁瞬间自动打改前快照。"
         let secretBtn = makeButton(.secretList)
         secretBtn.toolTip = "在本机 0o600 私有保险箱管理 API Key，不经过 Gemini 云端对话框，彻底绕开 DLP。"
-        let harnessActions = actionRow([planBtn, adoptEntry, secretBtn])
+        let resumeBtn = makeButton(.resumePrompt)
+        resumeBtn.toolTip = "复制带双浏览器与任务黑板状态的续接口令（不重置计数）。"
+        let harnessActions = actionRow([planBtn, secretBtn, resumeBtn])
         let connectChromeBtn = makeButton(.chromeConnect)
         connectChromeBtn.toolTip = "连接日常已登录的正式版 Google Chrome（如 Google Flow），点一次 Allow 后常驻零弹窗复用。"
         let connectBetaBtn = makeButton(.chromeBetaConnect)
         connectBetaBtn.toolTip = "连接独立运行的 Google Chrome Beta（如推特队列专用），与正式版物理隔离互不干扰。"
-        let resumeBtn = makeButton(.resumePrompt)
-        resumeBtn.toolTip = "复制带双浏览器与任务黑板状态的续接口令（菜单栏子菜单支持按项目精准复制）。"
-        let browserActions = actionRow([connectChromeBtn, connectBetaBtn, resumeBtn])
+        let browserActions = actionRow([connectChromeBtn, connectBetaBtn, makeButton(.browserOpen)])
         let localActions = actionRow([makeButton(.doctor), makeButton(.repair), makeButton(.pause)])
         let releaseActions = actionRow([makeButton(.checkUpdates), makeButton(.update), makeButton(.rollback)])
         let help = makeButton(.connection)
         help.bezelStyle = .inline
         help.isBordered = false
         help.contentTintColor = .linkColor
-        let helpRow = NSStackView(views: [help, makeButton(.connectionTest), makeButton(.browserOpen), NSView()])
+        let helpRow = NSStackView(views: [help, makeButton(.connectionTest), NSView()])
         help.setContentHuggingPriority(.required, for: .horizontal)
         notice.font = .systemFont(ofSize: 12)
         statusNotice.font = .systemFont(ofSize: 12)
@@ -1224,7 +1320,7 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             label.lineBreakMode = .byTruncatingTail
         }
         statusNotice.textColor = .systemRed
-        let entryRow = actionRow([projectEntry, makeButton(.setup)])
+        let entryRow = actionRow([openAnyEntry, handoffEntry, makeButton(.setup)])
         let root = stack([heading, entryRow, separator(), rows, separator(), harnessActions, browserActions, localActions, releaseActions, helpRow, notice, statusNotice], spacing: 9)
         guard let content = panel.contentView else { return panel }
         root.translatesAutoresizingMaskIntoConstraints = false
@@ -1235,7 +1331,7 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             root.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
             root.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -16),
         ])
-        panel.initialFirstResponder = buttons[.chromeConnect]
+        panel.initialFirstResponder = buttons[.openAnyFolder]
         render()
         return panel
     }
@@ -1272,11 +1368,34 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
 
     @objc private func handleButton(_ sender: NSButton) {
         guard let raw = sender.identifier?.rawValue, let action = Action(rawValue: raw) else { return }
+        if action == .openAnyFolder { chooseAnyFolder(); return }
         if action == .projectOpen { chooseProject(); return }
         if action == .folderAdopt { chooseFolderToAdopt(); return }
         if action == .secretList { openSecretVaultDialog(); return }
         if action == .setup { showSetup(); return }
         run(action)
+    }
+
+    @objc private func chooseAnyFolder() {
+        guard inFlight == nil, !selectingProject, instructions == nil, setupSheet == nil else { return }
+        let panel = revealWindow()
+        let picker = NSOpenPanel()
+        picker.title = "打开项目文件夹"
+        picker.prompt = "打开项目"
+        picker.message = "自动识别 Git 仓库（隔离工作区，不破坏原仓库）或普通文件夹（安全纳管）。"
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.allowsMultipleSelection = false
+        picker.canCreateDirectories = false
+        selectingProject = true
+        renderButtons()
+        picker.beginSheetModal(for: panel) { [weak self] response in
+            guard let self else { return }
+            self.selectingProject = false
+            self.renderButtons()
+            guard response == .OK, let url = picker.url, url.isFileURL else { return }
+            self.run(.inspectAnyFolder, arguments: ["--folder", url.path])
+        }
     }
 
     @objc private func chooseProject() {
@@ -1365,7 +1484,35 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
                 let summary = message.isEmpty ? "\(action.title)完成。" : message
                 let changedVersion = action == .update || action == .rollback
                 setNotice(changedVersion ? summary + " 已加载更新。" : summary)
-                if action == .projectOpen {
+                if action == .inspectAnyFolder {
+                    guard let info = reply.folderInfo, let targetPath = info.path, !targetPath.isEmpty else {
+                        reportFailure(action, message: "无法识别所选文件夹，请重试。")
+                        render()
+                        return
+                    }
+                    if info.kind == "git_slot" && info.dirty == true && info.exists != true {
+                        let dirtyCount = info.dirtyCount ?? 0
+                        let sampleFiles = (info.dirtyFiles ?? []).prefix(5).joined(separator: "\n• ")
+                        let filesBlock = sampleFiles.isEmpty ? "" : "\n\n未提交文件示例：\n• \(sampleFiles)"
+                        let alert = NSAlert()
+                        alert.alertStyle = .informational
+                        alert.messageText = "检测到「\(info.name ?? "项目")」有 \(dirtyCount) 处未提交改动"
+                        alert.informativeText = "Pure Gemini 会基于已提交版本（HEAD）创建隔离工作区，未提交的改动会安全保留在原仓库，不会出现在新隔离工作区中。如需包含这些改动，请先 git commit 后再打开。\(filesBlock)"
+                        alert.addButton(withTitle: "继续打开（基于已提交版本）")
+                        alert.addButton(withTitle: "先取消，我去提交")
+                        if alert.runModal() == .alertFirstButtonReturn {
+                            render()
+                            run(.openAnyFolder, arguments: ["--folder", targetPath])
+                            return
+                        } else {
+                            setNotice("已取消打开，提交改动后再试即可。")
+                        }
+                    } else {
+                        render()
+                        run(.openAnyFolder, arguments: ["--folder", targetPath])
+                        return
+                    }
+                } else if action == .projectOpen || action == .openAnyFolder {
                     guard let details = reply.details, !details.isEmpty, details.utf8.count <= 32 * 1024 else {
                         reportFailure(action, message: "工作区响应缺少接入说明，请重新检查项目状态。")
                         render()
@@ -1374,7 +1521,7 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
                     NSPasteboard.general.clearContents()
                     let copied = NSPasteboard.general.setString(details, forType: .string)
                     setNotice(summary + (copied ? " 开场说明已复制，可粘贴到 Gemini。" : " 请在说明窗口手动复制。"))
-                    showDetails(title: "项目接入说明", details: details)
+                    showDetails(title: "项目已就绪 · 开场说明", details: details)
                 } else if action == .compactHandoff {
                     if let details = reply.details, !details.isEmpty, details.utf8.count <= 32 * 1024 {
                         NSPasteboard.general.clearContents()
@@ -1493,27 +1640,36 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         let isPlanLocked = status?.planMode?.state == "locked"
         let ghState = status?.geminiHealth?.state ?? ""
         let fatiguedProject = (status?.projects ?? []).first { $0.isArchived != true && $0.sessionFatigue?.recommended == true }
-        planSubmenuItem?.title = isPlanLocked ? "🔒 只读讨论锁（已锁定 · 点此放行）" : "🔓 只读讨论锁（按项目 / 限时放行）"
+        let connState = status?.connection?.state ?? ""
+        let isVerified = managed && (connState == "roundtrip-passed" || connState == "native-roundtrip-passed")
+        onboardingMenuItem?.isHidden = isVerified
+
+        planSubmenuItem?.title = isPlanLocked ? "🔒 只读讨论锁（已锁定 · 点此解锁）" : "🔓 只读讨论锁（防 AI 改文件）"
         handoffSubmenuItem?.title = fatiguedProject != nil
-            ? "🟡 一键无损换窗交接（建议：\(fatiguedProject!.name)）"
-            : "✨ 一键无损换窗交接"
+            ? "🟡 换新对话继续（建议：\(fatiguedProject!.name)）"
+            : "✨ 换新对话继续（防卡顿）"
         geminiHealthSubmenuItem?.title = ghState == "wedged"
-            ? "⚠️ Gemini 客户端连接（长连接僵死 · 点此修复）"
-            : (ghState == "lagging" ? "🟡 Gemini 客户端连接（老对话较卡）" : "🩺 Gemini 客户端连接")
-        buttons[.planToggle]?.title = isPlanLocked ? "🔓 解锁执行" : "🔒 只读讨论锁"
+            ? "⚠️ Gemini 卡死修复（长连接僵死 · 点此重启）"
+            : (ghState == "lagging" ? "🟡 Gemini 卡死修复（老对话较卡）" : "🩺 Gemini 卡死修复")
+        toolsDrawerItem?.title = isPlanLocked
+            ? "🛠️ 工具与安全（🔒 只读中）"
+            : (ghState == "wedged" ? "🛠️ 工具与安全（⚠️ Gemini卡死）" : "🛠️ 工具与安全")
+        buttons[.planToggle]?.title = isPlanLocked ? "🔓 解锁执行" : "🔒 只读锁"
+
         if let state = status?.service?.state, let presentation = states[state] {
             var tags: [String] = []
-            if ghState == "wedged" { tags.append("⚠️Gemini僵死") }
-            else if let fp = fatiguedProject { tags.append("🟡建议换窗(\(fp.name))") }
-            if isPlanLocked { tags.append("🔒只读锁") }
-            if status?.userChrome?.state == "ready" { tags.append("Chrome已连") }
-            if status?.userChromeBeta?.state == "ready" { tags.append("Beta已连") }
-            let suffix = tags.isEmpty ? "" : " · " + tags.joined(separator: "/")
-            menuStatus.title = "服务：\(presentation.label)\(suffix)"
+            if ghState == "wedged" { tags.append("⚠️ Gemini卡死") }
+            else if let fp = fatiguedProject { tags.append("🟡 建议换窗(\(fp.name))") }
+            else { tags.append("Gemini 正常") }
+            if isPlanLocked { tags.append("🔒 只读中") }
+            if status?.userChrome?.state == "ready" { tags.append("Chrome") }
+            if status?.userChromeBeta?.state == "ready" { tags.append("Beta") }
+            let dot = state == "running" ? "●" : "○"
+            menuStatus.title = "\(dot) \(presentation.label) · " + tags.joined(separator: " · ")
         } else if !statusNotice.stringValue.isEmpty {
-            menuStatus.title = "无法读取服务状态"
+            menuStatus.title = "○ 无法读取服务状态"
         } else {
-            menuStatus.title = "服务状态未知"
+            menuStatus.title = "○ 服务状态未知"
         }
         rebuildProjectSubmenus()
         renderButtons()
@@ -1534,6 +1690,9 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         buttons[.doctor]?.isEnabled = idle
         buttons[.connection]?.isEnabled = idle
         buttons[.connectionTest]?.isEnabled = idle
+        buttons[.openAnyFolder]?.isEnabled = idle && instructions == nil && setupSheet == nil
+        openAnyFolderMenuItem?.isEnabled = idle && instructions == nil && setupSheet == nil
+        buttons[.compactHandoff]?.isEnabled = idle && instructions == nil && setupSheet == nil
         buttons[.projectOpen]?.isEnabled = idle && serviceState == "running" && instructions == nil && setupSheet == nil
         projectMenuItem?.isEnabled = idle && serviceState == "running" && instructions == nil && setupSheet == nil
         buttons[.folderAdopt]?.isEnabled = idle && instructions == nil && setupSheet == nil
@@ -1543,6 +1702,7 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         buttons[.secretList]?.isEnabled = idle && instructions == nil && setupSheet == nil
         secretVaultMenuItem?.isEnabled = idle && instructions == nil && setupSheet == nil
         buttons[.setup]?.isEnabled = idle && instructions == nil
+        onboardingMenuItem?.isEnabled = idle && instructions == nil
         setupMenuItem?.isEnabled = idle && instructions == nil
         buttons[.chromeConnect]?.isEnabled = idle && instructions == nil && setupSheet == nil
         connectChromeMenuItem?.isEnabled = idle && instructions == nil && setupSheet == nil
@@ -1550,7 +1710,10 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         connectBetaMenuItem?.isEnabled = idle && instructions == nil && setupSheet == nil
         buttons[.resumePrompt]?.isEnabled = idle && instructions == nil && setupSheet == nil
         resumePromptMenuItem?.isEnabled = idle && instructions == nil && setupSheet == nil
-        buttons[.browserOpen]?.isEnabled = idle && ["ready", "not-started"].contains(status?.browser?.state ?? "")
+        let browserReady = idle && ["ready", "not-started"].contains(status?.browser?.state ?? "")
+        buttons[.browserOpen]?.isEnabled = browserReady
+        browserOpenMenuItem?.isEnabled = browserReady
+        checkUpdatesMenuItem?.isEnabled = idle
         buttons[.repair]?.isEnabled = idle
         buttons[.pause]?.isEnabled = idle && (serviceState == "running" || (installed && serviceState == "stopped"))
         buttons[.checkUpdates]?.isEnabled = idle

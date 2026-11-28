@@ -1220,9 +1220,63 @@ class DesktopService:
 
     def folder_adopt(self, folder: Path | None) -> dict:
         if folder is None:
-            return _reply(False, '请选择要纳管的文件夹。')
+            return _reply(False, '请选择要打开或纳管的文件夹。')
         res = adopt_or_import_folder(self.paths.ws_root, self.paths.state_root, folder)
         return _reply(bool(res.get('ok')), str(res.get('message', '')), details=res.get('details'), project=res.get('project'), status=self.status())
+
+    def inspect_any_folder(self, folder: Path | None) -> dict:
+        if folder is None:
+            return _reply(False, '请选择一个项目文件夹。')
+        p = Path(folder)
+        if not p.is_dir():
+            return _reply(False, f'所选目录不存在：{p}')
+        from .git_ops import parse_porcelain_z
+        from .project_entry import ProjectEntry
+        if (p / '.git').exists():
+            insp = ProjectEntry(self.paths).inspect(p)
+            if insp.get('ok'):
+                proj_info = dict(insp.get('project') or {})
+                dirty_files = [rel for _, rel, _ in parse_porcelain_z(p, untracked_all=False) if rel] if proj_info.get('dirty') else []
+                return _reply(
+                    True,
+                    insp.get('message', ''),
+                    folder_info={
+                        'kind': 'git_slot',
+                        'name': str(proj_info.get('name') or p.name),
+                        'path': str(p),
+                        'dirty': bool(proj_info.get('dirty', False)),
+                        'dirty_count': len(dirty_files),
+                        'dirty_files': dirty_files[:12],
+                        'exists': bool(proj_info.get('exists', False)),
+                    },
+                )
+            return _reply(False, str(insp.get('message') or '无法核实 Git 仓库。'))
+        return _reply(
+            True,
+            f'将按普通文件夹安全纳管「{p.name}」。',
+            folder_info={
+                'kind': 'managed_dir',
+                'name': p.name,
+                'path': str(p),
+                'dirty': False,
+                'dirty_count': 0,
+                'dirty_files': [],
+                'exists': False,
+            },
+        )
+
+    def open_any_folder(self, folder: Path | None) -> dict:
+        if folder is None:
+            return _reply(False, '请选择一个项目文件夹。')
+        p = Path(folder)
+        if not p.is_dir():
+            return _reply(False, f'所选目录不存在：{p}')
+        if (p / '.git').exists():
+            from .project_entry import ProjectEntry
+            res = ProjectEntry(self.paths).open(p)
+            res['status'] = self.status()
+            return res
+        return self.folder_adopt(p)
 
     def folder_sync_back(self, project: str = '', dry_run: bool = False) -> dict:
         if not project.strip():
@@ -1313,6 +1367,8 @@ class DesktopService:
                       'snapshot-create': lambda: self.snapshot_create(project=project),
                       'undo-turn': lambda: self.undo_turn(project=project),
                       'folder-adopt': lambda: self.folder_adopt(folder),
+                      'inspect-any-folder': lambda: self.inspect_any_folder(folder),
+                      'open-any-folder': lambda: self.open_any_folder(folder),
                       'folder-sync-back': lambda: self.folder_sync_back(project=project, dry_run=dry_run),
                       'secret-list': lambda: self.secret_list(scope=scope),
                       'secret-set': lambda: self.secret_set(scope=scope or 'global', key=key, value=value, dotenv_text=dotenv_text),

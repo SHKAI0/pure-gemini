@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import hmac
 import json
 import os
 import pathlib
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -67,7 +69,7 @@ DAEMON_MARKER_FILES = (
 PLAN_MODE_READONLY_SUPERVISOR_ACTIONS = {
     "ping", "desktop_health", "gh_status", "slot_list", "reload",
     "plan_status", "plan_lock", "plan_unlock", "ledger_read", "ledger_update",
-    "secret_list", "project_list", "detect_recipes",
+    "secret_list", "project_list", "detect_recipes", "compact_handoff", "snapshot_create",
 }
 PLAN_MODE_READONLY_SLOT_ACTIONS = {
     "ping", "pong", "status", "handoff", "graph", "refresh_map",
@@ -688,6 +690,191 @@ def ensure_baseline_snapshot(proj: dict, trigger: str = "baseline_auto") -> dict
         return None
 
 
+SKILL_PROTOCOL_VERSION = "4.11"
+UNLOCK_CHALLENGE_TTL_SECONDS = 300
+UNLOCK_CHALLENGE_MAX_ATTEMPTS = 5
+
+
+def _unlock_challenge_path(state_root: pathlib.Path) -> pathlib.Path:
+    return state_root.resolve() / "_desktop" / "unlock_challenge.json"
+
+
+def clear_unlock_challenge(state_root: pathlib.Path) -> None:
+    try:
+        _unlock_challenge_path(state_root).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def create_unlock_challenge(
+    state_root: pathlib.Path,
+    *,
+    project_name: str = "",
+    ttl_minutes: int = 0,
+    notify: bool = True,
+) -> dict:
+    """Create a private one-time unlock code (outside ag-workspaces) and notify the human desktop."""
+    st = state_root.resolve()
+    p = _unlock_challenge_path(st)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if is_symlink_or_junction(p.parent):
+        raise ValueError(f"Refusing to write unlock challenge into symlink dir: {p.parent}")
+    code = f"PG-{secrets.randbelow(900000) + 100000}"
+    now_ts = time.time()
+    expires_at = now_ts + UNLOCK_CHALLENGE_TTL_SECONDS
+    record = {
+        "code": code,
+        "project": project_name.strip(),
+        "ttl_minutes": max(0, int(ttl_minutes or 0)),
+        "created_at": now_ts,
+        "expires_at": expires_at,
+        "attempts": 0,
+    }
+    atomic_write_json(p, record)
+    try:
+        if not IS_WINDOWS:
+            os.chmod(p, 0o600)
+    except OSError:
+        pass
+    target_label = f"「{project_name.strip()}」" if project_name.strip() else "全部项目"
+    if notify and sys.platform == "darwin" and os.environ.get("PURE_GEMINI_NO_NOTIFY") != "1":
+        try:
+            subprocess.run(
+                [
+                    "/usr/bin/osascript",
+                    "-e",
+                    "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run",
+                    f"Pure Gemini · 确认解锁{target_label}",
+                    f"模型请求解锁写权限。请在菜单栏解锁，或在对话回复一次性确认码：{code}（5分钟有效）",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2.0,
+                check=False,
+                **hidden_subprocess_kwargs(),
+            )
+        except Exception:
+            pass
+    # IMPORTANT: NEVER include the plaintext `code` in the returned tool receipt!
+    return {
+        "ok": False,
+        "code": "UNLOCK_CONFIRMATION_REQUIRED",
+        "project": project_name.strip(),
+        "expires_in_seconds": UNLOCK_CHALLENGE_TTL_SECONDS,
+        "message": (
+            f"[UNLOCK_CONFIRMATION_REQUIRED] 模型无权自行解锁{target_label}的只读保护锁。"
+            "系统已向用户桌面推送一次性 6 位确认码（5 分钟有效）。"
+            "请等待用户在菜单栏点击解锁，或在对话中回复屏幕上的确认码（如 `/go PG-123456`），"
+            "收到后再携带 `unlock_code` 重新调用 `plan_unlock`。"
+        ),
+    }
+
+
+def verify_and_consume_unlock_challenge(
+    state_root: pathlib.Path,
+    provided_code: str,
+    *,
+    project_name: str = "",
+) -> tuple[bool, str, dict]:
+    """Verify a human-supplied one-time unlock code and immediately consume it on success."""
+    st = state_root.resolve()
+    p = _unlock_challenge_path(st)
+    rec = load_json_dict(p, {})
+    stored = str(rec.get("code") or "").strip().upper()
+    if not stored:
+        return False, "UNLOCK_CHALLENGE_MISSING: 当前没有待确认的解锁请求，请先发起解锁或直接在菜单栏解锁。", {}
+    now_ts = time.time()
+    if now_ts > float(rec.get("expires_at") or 0.0):
+        clear_unlock_challenge(st)
+        return False, "UNLOCK_CODE_EXPIRED: 一次性解锁确认码已过期（超过 5 分钟），请重新发起或直接在菜单栏解锁。", {}
+    attempts = int(rec.get("attempts") or 0)
+    if attempts >= UNLOCK_CHALLENGE_MAX_ATTEMPTS:
+        clear_unlock_challenge(st)
+        return False, "UNLOCK_CODE_LOCKED: 确认码输错次数过多，已作废。请重新发起解锁或在菜单栏操作。", {}
+
+    clean = provided_code.strip().upper()
+    if re.fullmatch(r"\d{6}", clean):
+        clean = "PG-" + clean
+    if not hmac.compare_digest(clean, stored):
+        rec["attempts"] = attempts + 1
+        try:
+            atomic_write_json(p, rec)
+        except OSError:
+            pass
+        return False, f"INVALID_UNLOCK_CODE: 一次性确认码不匹配（剩余 {max(0, UNLOCK_CHALLENGE_MAX_ATTEMPTS - attempts - 1)} 次机会）。", {}
+
+    expected_proj = str(rec.get("project") or "").strip()
+    if expected_proj and project_name.strip() and expected_proj != project_name.strip():
+        return False, f"UNLOCK_PROJECT_MISMATCH: 该确认码仅限解锁 `{expected_proj}`。", {}
+
+    clear_unlock_challenge(st)
+    return True, "OK", rec
+
+
+def preview_undo_last_turn(ws_root: pathlib.Path, state_root: pathlib.Path, project_name: str) -> dict:
+    """Strictly read-only preview of files that `undo_last_turn` would revert."""
+    proj = resolve_project(ws_root, state_root, project_name)
+    if proj is None:
+        return {"ok": False, "message": f"未找到项目 `{project_name}`。"}
+    work_dir = pathlib.Path(proj["work_dir"]).resolve()
+    state_dir = pathlib.Path(proj["state_dir"]).resolve()
+    snap_root = state_dir / "snapshots"
+    latest = load_json_dict(snap_root / "latest.json", {})
+    if not latest.get("snapshot_id"):
+        return {"ok": False, "message": f"项目 `{project_name}` 尚无本轮快照，无法回滚。"}
+
+    affected: list[str] = []
+    if proj["kind"] == "git_slot":
+        tracked = list_tracked_files_z(work_dir)
+        affected = sorted(
+            set(
+                rel.rstrip("/")
+                for xy, rel, _ in parse_porcelain_z(work_dir, untracked_all=True)
+                if rel and rel.rstrip("/") and (xy != "??" or not is_ignored_ephemeral_path(rel.rstrip("/"), tracked))
+            )
+        )
+    else:
+        snap_dir = snap_root / str(latest.get("snap_dir") or "")
+        if snap_dir.is_dir():
+            def _hashes(base: pathlib.Path) -> dict[str, str]:
+                out: dict[str, str] = {}
+                for root_d, dirs, files in os.walk(base, followlinks=False):
+                    dirs[:] = [d for d in dirs if d not in LOCK_SKIP_DIRS]
+                    for f in files:
+                        if f == ".DS_Store":
+                            continue
+                        fp = pathlib.Path(root_d) / f
+                        if is_symlink_or_junction(fp):
+                            continue
+                        rel = fp.relative_to(base).as_posix()
+                        try:
+                            out[rel] = hashlib.sha256(fp.read_bytes()).hexdigest()[:16]
+                        except OSError:
+                            continue
+                return out
+            cur_h = _hashes(work_dir)
+            snap_h = _hashes(snap_dir)
+            affected = sorted(
+                (set(cur_h) ^ set(snap_h)) | {k for k in (set(cur_h) & set(snap_h)) if cur_h[k] != snap_h[k]}
+            )
+
+    preview_str = ", ".join(affected[:15]) + (f" (+{len(affected) - 15})" if len(affected) > 15 else "")
+    return {
+        "ok": True,
+        "preview": True,
+        "project": project_name,
+        "snapshot_id": latest["snapshot_id"],
+        "snapshot_created_at": str(latest.get("created_at") or ""),
+        "affected_count": len(affected),
+        "affected_files": affected[:50],
+        "message": (
+            f"[UNDO_PREVIEW] 将把 `{project_name}` 回滚至快照 `{latest['snapshot_id']}`"
+            + (f"（影响 {len(affected)} 个文件：{preview_str}）" if affected else "（当前工作树无额外未提交差异）")
+            + "。请等待用户确认后再执行正式回滚。"
+        ),
+    }
+
+
 def undo_last_turn(ws_root: pathlib.Path, state_root: pathlib.Path, project_name: str) -> dict:
     """
     One-click lossless undo back to the latest pre-unlock / baseline / manual snapshot.
@@ -839,6 +1026,7 @@ def set_plan_mode(
             affected.append(p["name"])
         plan["reason"] = reason.strip() or "只读讨论锁已开启（严禁改码、跑写脚本或浏览器点击）"
     else:
+        clear_unlock_challenge(st)
         if not explicit_proj:
             plan["global_locked"] = False
         ttl_m = max(0, min(int(ttl_minutes or 0), 480))

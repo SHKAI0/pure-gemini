@@ -505,10 +505,10 @@ MCP_TOOLS_SCHEMA.extend([
      'inputSchema': {'type': 'object', 'properties': {'slot': _slot_prop()}, 'additionalProperties': False}},
     {'name': 'pg_connection_probe', 'description': 'Respond to or confirm the one-time connection test created by the local helper. Success proves a transport roundtrip, not caller identity.',
      'inputSchema': {'type': 'object', 'properties': {'op': {'type': 'string', 'enum': ['respond','confirm']}, 'probe_id': {'type': 'string'}, 'challenge': {'type': 'string'}, 'response_nonce': {'type': 'string'}}, 'required': ['op','probe_id'], 'additionalProperties': False}},
-    {'name': 'pg_plan_mode', 'description': 'Inspect or toggle kernel-level Read-Only Discussion Lock (Plan Mode: macOS chflags uchg, browser write gate, daemon exemption, pre-unlock snapshot, optional timed unlock ttl_minutes).',
-     'inputSchema': {'type': 'object', 'properties': {'op': {'type': 'string', 'enum': ['status', 'lock', 'unlock']}, 'project': {'type': 'string'}, 'reason': {'type': 'string'}, 'ttl_minutes': {'type': 'integer', 'minimum': 0, 'maximum': 480}, 'include_daemons': {'type': 'boolean'}}, 'required': ['op'], 'additionalProperties': False}},
-    {'name': 'pg_undo_turn', 'description': 'Create a manual pre-edit snapshot or one-click restore a Git slot or non-Git folder back to its pre-unlock/baseline snapshot.',
-     'inputSchema': {'type': 'object', 'properties': {'op': {'type': 'string', 'enum': ['snapshot', 'undo']}, 'project': {'type': 'string'}}, 'required': ['op', 'project'], 'additionalProperties': False}},
+    {'name': 'pg_plan_mode', 'description': 'Inspect or toggle kernel-level Read-Only Discussion Lock (Plan Mode: macOS chflags uchg, browser write gate, daemon exemption, pre-unlock snapshot, optional timed unlock ttl_minutes). Unlocking from AI/MCP requires human confirmation via one-time desktop notification unlock_code.',
+     'inputSchema': {'type': 'object', 'properties': {'op': {'type': 'string', 'enum': ['status', 'lock', 'unlock']}, 'project': {'type': 'string'}, 'reason': {'type': 'string'}, 'ttl_minutes': {'type': 'integer', 'minimum': 0, 'maximum': 480}, 'include_daemons': {'type': 'boolean'}, 'unlock_code': {'type': 'string', 'description': 'One-time 6-digit confirmation code (PG-XXXXXX) provided by the human from macOS notification.'}}, 'required': ['op'], 'additionalProperties': False}},
+    {'name': 'pg_undo_turn', 'description': 'Create a manual pre-edit snapshot, preview or restore a Git slot or non-Git folder back to its pre-unlock/baseline snapshot, or run compact handoff.',
+     'inputSchema': {'type': 'object', 'properties': {'op': {'type': 'string', 'enum': ['snapshot', 'preview', 'undo', 'handoff']}, 'project': {'type': 'string'}, 'preview': {'type': 'boolean', 'description': 'If true with op=undo, returns read-only list of affected files without reverting.'}}, 'required': ['op'], 'additionalProperties': False}},
     {'name': 'pg_ledger', 'description': 'Read or update the cross-window per-project task blackboard (SESSION_LEDGER.md) with progress, Grill-Me execution contract (approved_goal/approved_files/non_goals), pending decisions, pitfalls, and browser session bindings.',
      'inputSchema': {'type': 'object', 'properties': {'op': {'type': 'string', 'enum': ['read', 'update', 'list_projects']}, 'project': {'type': 'string'}, 'goal': {'type': 'string'}, 'current_step': {'type': 'string'}, 'completed': {'type': 'array', 'items': {'type': 'string'}}, 'pending_decisions': {'type': 'array', 'items': {'type': 'string'}}, 'pitfalls': {'type': 'array', 'items': {'type': 'string'}}, 'browser_channel': {'type': 'string'}, 'browser_session': {'type': 'string'}, 'last_action': {'type': 'string'}, 'approved_goal': {'type': 'string'}, 'approved_files': {'type': 'array', 'items': {'type': 'string'}}, 'non_goals': {'type': 'array', 'items': {'type': 'string'}}, 'done_criteria': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['op'], 'additionalProperties': False}},
     {'name': 'pg_folder_adopt', 'description': 'Adopt a non-Git folder inside ~/ag-workspaces in-place, APFS-clone an external folder into ~/ag-workspaces, or sync an imported clone back to its origin.',
@@ -822,16 +822,29 @@ class MCPStdioServer:
                     "reason": str(args.get("reason") or ""),
                     "ttl_minutes": int(args.get("ttl_minutes") or 0),
                     "include_daemons": bool(args.get("include_daemons", False)),
+                    "unlock_code": str(args.get("unlock_code") or ""),
                 },
                 timeout=60.0,
             )
 
         if name == "pg_undo_turn":
             op = str(args.get("op", "")).strip()
-            sup_act = "snapshot_create" if op == "snapshot" else ("undo_turn" if op == "undo" else "")
+            if op == "handoff":
+                return self.bridge.call_supervisor(
+                    {"action": "compact_handoff", "project": str(args.get("project") or "")},
+                    timeout=90.0,
+                )
+            sup_act = "snapshot_create" if op == "snapshot" else ("undo_turn" if op in {"undo", "preview"} else "")
             if not sup_act:
                 return 1, f"Unsupported `pg_undo_turn` op `{op}`."
-            return self.bridge.call_supervisor({"action": sup_act, "project": str(args.get("project") or "")}, timeout=90.0)
+            return self.bridge.call_supervisor(
+                {
+                    "action": sup_act,
+                    "project": str(args.get("project") or ""),
+                    "preview": bool(args.get("preview", op == "preview")),
+                },
+                timeout=90.0,
+            )
 
         if name == "pg_ledger":
             op = str(args.get("op", "read")).strip()

@@ -1385,7 +1385,27 @@ class GlobalSupervisor:
         try:
             with operation_lease(self.st_root, str(payload.get('action', 'unknown'))):
                 rc, body = self._execute_supervisor_payload(req_id, payload)
-                return self._apply_supervisor_session_fatigue(payload, rc, body)
+                rc, body = self._apply_supervisor_session_fatigue(payload, rc, body)
+                skill_ver = str(payload.get("skill_version") or "").strip()
+                if skill_ver:
+                    from .harness_control import SKILL_PROTOCOL_VERSION
+                    if skill_ver != SKILL_PROTOCOL_VERSION:
+                        note = (
+                            f"[SKILL_UPDATE_AVAILABLE] 当前技能包版本为 v{skill_ver}，本地已支持 v{SKILL_PROTOCOL_VERSION}"
+                            "（含对话内 /plan /go /handoff /undo /snap 与防误改确认码），建议在菜单栏「设置与高级 → 导出技能包到桌面」更新。"
+                        )
+                        stripped = body.lstrip() if isinstance(body, str) else ""
+                        if stripped.startswith("{"):
+                            try:
+                                parsed_b = json.loads(body)
+                                if isinstance(parsed_b, dict):
+                                    parsed_b["skill_update_available"] = note
+                                    body = json.dumps(parsed_b, ensure_ascii=False)
+                            except ValueError:
+                                pass
+                        elif isinstance(body, str) and "[SKILL_UPDATE_AVAILABLE]" not in body:
+                            body = (body.rstrip() + "\n" + note) if body.strip() else note
+                return rc, body
         except ActivityError as exc:
             return 75, f"MAINTENANCE_BUSY: {exc}"
 
@@ -1436,24 +1456,30 @@ class GlobalSupervisor:
             return 0, "SUPERVISOR_ONLINE:\n" + json.dumps(caps, ensure_ascii=False, indent=2)
 
         if action in {
-            "plan_status", "plan_lock", "plan_unlock", "snapshot_create", "undo_turn",
+            "plan_status", "plan_lock", "plan_unlock", "snapshot_create", "undo_turn", "compact_handoff",
             "ledger_read", "ledger_update", "project_list", "folder_adopt", "folder_sync_back",
             "secret_list", "secret_set", "secret_delete", "detect_recipes",
         }:
             from .code_intelligence import detect_project_recipes
             from .harness_control import (
+                SKILL_PROTOCOL_VERSION,
                 adopt_or_import_folder,
                 create_turn_snapshot,
+                create_unlock_challenge,
                 discover_projects,
                 get_plan_mode_status,
+                preview_undo_last_turn,
                 render_session_ledger,
                 resolve_project,
                 set_plan_mode,
                 sync_back_managed_folder,
                 undo_last_turn,
                 update_ledger_entry,
+                verify_and_consume_unlock_challenge,
             )
             from .secret_vault import delete_secret, list_secret_keys, set_secret
+            from .session_handoff import prepare_compact_handoff
+            from .user_chrome_bridge import user_browser_status
 
             if action == "detect_recipes":
                 raw_rp = str(payload.get("repo_path") or payload.get("path") or "").strip()
@@ -1470,14 +1496,48 @@ class GlobalSupervisor:
                     reason=str(payload.get("reason") or ""),
                     include_daemons=bool(payload.get("include_daemons", False)),
                 )
+                if res.get("ok"):
+                    res["badge"] = "[PLAN_LOCKED]"
+                    res["message"] = "[PLAN_LOCKED] " + str(res.get("message") or "")
                 return (0 if res.get("ok") else 1), json.dumps(res, ensure_ascii=False, indent=2)
             if action == "plan_unlock":
+                pname = str(payload.get("project") or payload.get("slot") or "").strip()
+                ttl_m = int(payload.get("ttl_minutes") or 0)
+                unlock_code = str(payload.get("unlock_code") or "").strip()
+                if not unlock_code:
+                    chal = create_unlock_challenge(self.st_root, project_name=pname, ttl_minutes=ttl_m)
+                    return 1, json.dumps(chal, ensure_ascii=False, indent=2)
+                ok_code, err_msg, chal_rec = verify_and_consume_unlock_challenge(
+                    self.st_root, unlock_code, project_name=pname
+                )
+                if not ok_code:
+                    return 1, json.dumps({"ok": False, "code": "UNLOCK_DENIED", "message": err_msg}, ensure_ascii=False, indent=2)
+                effective_proj = pname or str(chal_rec.get("project") or "")
+                effective_ttl = ttl_m or int(chal_rec.get("ttl_minutes") or 0)
                 res = set_plan_mode(
                     self.ws_root, self.st_root, False,
-                    project_name=str(payload.get("project") or payload.get("slot") or ""),
+                    project_name=effective_proj,
                     reason=str(payload.get("reason") or ""),
-                    ttl_minutes=int(payload.get("ttl_minutes") or 0),
+                    ttl_minutes=effective_ttl,
                 )
+                if res.get("ok"):
+                    res["badge"] = "[PLAN_UNLOCKED]"
+                    res["message"] = "[PLAN_UNLOCKED] " + str(res.get("message") or "")
+                return (0 if res.get("ok") else 1), json.dumps(res, ensure_ascii=False, indent=2)
+            if action == "compact_handoff":
+                pname = str(payload.get("project") or payload.get("slot") or "").strip()
+                uc = user_browser_status(self.st_root, channel="chrome")
+                ub = user_browser_status(self.st_root, channel="chrome_beta")
+                res = prepare_compact_handoff(
+                    self.ws_root,
+                    self.st_root,
+                    project_name=pname,
+                    chrome_ready=(uc.get("state") == "ready"),
+                    beta_ready=(ub.get("state") == "ready"),
+                )
+                if res.get("ok"):
+                    res["badge"] = "[COMPACT_HANDOFF_READY]"
+                    res["message"] = "[COMPACT_HANDOFF_READY] " + str(res.get("message") or "")
                 return (0 if res.get("ok") else 1), json.dumps(res, ensure_ascii=False, indent=2)
             if action == "snapshot_create":
                 pname = str(payload.get("project") or payload.get("slot") or "").strip()
@@ -1486,10 +1546,17 @@ class GlobalSupervisor:
                     return 1, f"Project `{pname}` not found."
                 snap = create_turn_snapshot(proj, trigger=str(payload.get("trigger") or "manual"))
                 render_session_ledger(self.ws_root, self.st_root)
+                snap["badge"] = "[SNAPSHOT_SAVED]"
                 return 0, json.dumps(snap, ensure_ascii=False, indent=2)
             if action == "undo_turn":
                 pname = str(payload.get("project") or payload.get("slot") or "").strip()
+                if bool(payload.get("preview", False)):
+                    res = preview_undo_last_turn(self.ws_root, self.st_root, pname)
+                    return (0 if res.get("ok") else 1), json.dumps(res, ensure_ascii=False, indent=2)
                 res = undo_last_turn(self.ws_root, self.st_root, pname)
+                if res.get("ok"):
+                    res["badge"] = "[UNDO_APPLIED]"
+                    res["message"] = "[UNDO_APPLIED] " + str(res.get("message") or "")
                 return (0 if res.get("ok") else 1), json.dumps(res, ensure_ascii=False, indent=2)
             if action == "project_list":
                 return 0, json.dumps({"projects": discover_projects(self.ws_root, self.st_root)}, ensure_ascii=False, indent=2)
