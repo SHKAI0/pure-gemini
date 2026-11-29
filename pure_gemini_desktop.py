@@ -19,6 +19,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--source-app', type=Path, help='Source PureGemini.app for installation')
     parser.add_argument('--repo', type=Path, help='Absolute Git repository root for project entry')
     parser.add_argument('--folder', type=Path, help='Folder path for folder-adopt / inspect-any-folder / open-any-folder')
+    parser.add_argument('--path', type=Path, help='File or directory path for share-file / relay-add-dir / relay-remove-dir')
     parser.add_argument('--project', default='', help='Target project/slot name for per-project actions')
     parser.add_argument('--scope', default='', help='Secret vault scope (global or project name)')
     parser.add_argument('--key', default='', help='Secret vault key name')
@@ -45,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
             args.operation,
             project=args.project,
             folder=args.folder,
+            path=args.path,
             scope=args.scope,
             key=args.key,
             dotenv_text=dotenv_text,

@@ -25,6 +25,11 @@ private enum Action: String {
     case undoTurn = "undo-turn"
     case folderAdopt = "folder-adopt"
     case folderSyncBack = "folder-sync-back"
+    case shareFile = "share-file"
+    case clearShared = "clear-shared"
+    case relayToggle = "relay-toggle"
+    case relayAddDir = "relay-add-dir"
+    case relayRemoveDir = "relay-remove-dir"
     case secretList = "secret-list"
     case secretSet = "secret-set"
     case secretDelete = "secret-delete"
@@ -60,6 +65,11 @@ private enum Action: String {
         case .undoTurn: return "撤销刚才的改动"
         case .folderAdopt: return "纳管普通目录…"
         case .folderSyncBack: return "同步改动回原目录"
+        case .shareFile: return "临时共享文件给 Gemini…"
+        case .clearShared: return "清空临时共享区"
+        case .relayToggle: return "切换白名单只读中转"
+        case .relayAddDir: return "添加白名单只读目录…"
+        case .relayRemoveDir: return "移除白名单只读目录"
         case .secretList: return "API 密钥保险箱…"
         case .secretSet: return "保存密钥"
         case .secretDelete: return "删除密钥"
@@ -69,10 +79,10 @@ private enum Action: String {
     var timeout: TimeInterval {
         switch self {
         case .status: return 8
-        case .doctor, .connection, .connectionTest, .resumePrompt, .geminiAutoHealToggle, .setup, .secretList, .secretSet, .secretDelete, .inspectAnyFolder: return 15
-        case .pause, .resume, .planToggle, .planLock, .planUnlock, .snapshotCreate, .geminiReconnect: return 30
+        case .doctor, .connection, .connectionTest, .resumePrompt, .geminiAutoHealToggle, .setup, .secretList, .secretSet, .secretDelete, .inspectAnyFolder, .relayToggle, .relayAddDir, .relayRemoveDir: return 15
+        case .pause, .resume, .planToggle, .planLock, .planUnlock, .snapshotCreate, .geminiReconnect, .clearShared: return 30
         case .checkUpdates, .browserOpen, .compactHandoff: return 45
-        case .chromeConnect, .chromeBetaConnect, .projectOpen, .openAnyFolder, .undoTurn, .folderAdopt, .folderSyncBack: return 90
+        case .chromeConnect, .chromeBetaConnect, .projectOpen, .openAnyFolder, .undoTurn, .folderAdopt, .folderSyncBack, .shareFile: return 90
         case .install, .repair, .rollback: return 120
         case .update: return 420
         }
@@ -155,12 +165,36 @@ private struct Activity: Decodable {
     }
 }
 
+private struct SharedSummary: Decodable {
+    let batchCount: Int?
+    let totalBytes: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case batchCount = "batch_count"
+        case totalBytes = "total_bytes"
+    }
+}
+
+private struct ReadRelayStatus: Decodable {
+    let enabled: Bool?
+    let allowDirs: [String]?
+    let allowCount: Int?
+    let shared: SharedSummary?
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, shared
+        case allowDirs = "allow_dirs"
+        case allowCount = "allow_count"
+    }
+}
+
 private struct Status: Decodable {
     let version: String?
     let installation: Component?
     let service: Component?
     let gemini: Component?
     let geminiHealth: GeminiHealth?
+    let readRelay: ReadRelayStatus?
     let browser: Component?
     let userChrome: Component?
     let userChromeBeta: Component?
@@ -173,6 +207,7 @@ private struct Status: Decodable {
     enum CodingKeys: String, CodingKey {
         case version, installation, service, gemini, browser, projects, activity, connection, update
         case geminiHealth = "gemini_health"
+        case readRelay = "read_relay"
         case userChrome = "user_chrome"
         case userChromeBeta = "user_chrome_beta"
         case planMode = "plan_mode"
@@ -274,6 +309,8 @@ private enum Helper {
             return arguments.count == 2 && arguments[0] == "--repo"
         case .folderAdopt, .inspectAnyFolder, .openAnyFolder:
             return arguments.count == 2 && arguments[0] == "--folder"
+        case .shareFile, .relayAddDir, .relayRemoveDir:
+            return arguments.count == 2 && arguments[0] == "--path"
         case .resumePrompt, .compactHandoff, .planToggle, .planLock, .snapshotCreate, .undoTurn, .folderSyncBack:
             return arguments.count == 2 && arguments[0] == "--project"
         case .planUnlock:
@@ -617,6 +654,8 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
     private let geminiHealthSubmenu = NSMenu()
     private var syncBackSubmenuItem: NSMenuItem?
     private let syncBackSubmenu = NSMenu()
+    private var relaySubmenuItem: NSMenuItem?
+    private let relaySubmenu = NSMenu()
     private var secretVaultMenuItem: NSMenuItem?
     private var connectChromeMenuItem: NSMenuItem?
     private var connectBetaMenuItem: NSMenuItem?
@@ -654,7 +693,7 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             button.toolTip = "Pure Gemini"
             button.setAccessibilityLabel("Pure Gemini")
         }
-        for sub in [toolsDrawerMenu, settingsDrawerMenu, browserSubmenu, planSubmenu, snapshotSubmenu, undoSubmenu, handoffSubmenu, resumeSubmenu, geminiHealthSubmenu, syncBackSubmenu] {
+        for sub in [toolsDrawerMenu, settingsDrawerMenu, browserSubmenu, planSubmenu, snapshotSubmenu, undoSubmenu, handoffSubmenu, resumeSubmenu, geminiHealthSubmenu, syncBackSubmenu, relaySubmenu] {
             sub.autoenablesItems = false
         }
 
@@ -700,6 +739,10 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         let secretItem = toolsDrawerMenu.addItem(withTitle: "🔑 API 密钥保险箱…", action: #selector(openSecretVaultDialog), keyEquivalent: "")
         secretItem.target = self
         secretVaultMenuItem = secretItem
+
+        let relayRoot = toolsDrawerMenu.addItem(withTitle: "📎 临时共享与白名单中转", action: nil, keyEquivalent: "")
+        relayRoot.submenu = relaySubmenu
+        relaySubmenuItem = relayRoot
 
         let syncRoot = toolsDrawerMenu.addItem(withTitle: "📤 同步改动回原目录", action: nil, keyEquivalent: "")
         syncRoot.submenu = syncBackSubmenu
@@ -921,6 +964,73 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
 
     @objc private func toggleGeminiAutoHealFromMenu() {
         run(.geminiAutoHealToggle)
+    }
+
+    @objc private func chooseFileToShare() {
+        guard inFlight == nil, !selectingProject, instructions == nil, setupSheet == nil else { return }
+        let panel = revealWindow()
+        let picker = NSOpenPanel()
+        picker.title = "临时共享文件或目录给 Gemini"
+        picker.prompt = "临时共享"
+        picker.message = "只读拷贝到 ~/ag-workspaces/_shared/（按批次存放，24 小时后自动清理；已默认显示隐藏文件）。"
+        picker.canChooseFiles = true
+        picker.canChooseDirectories = true
+        picker.allowsMultipleSelection = false
+        picker.canCreateDirectories = false
+        picker.showsHiddenFiles = true
+        selectingProject = true
+        renderButtons()
+        picker.beginSheetModal(for: panel) { [weak self] response in
+            guard let self else { return }
+            self.selectingProject = false
+            self.renderButtons()
+            guard response == .OK, let url = picker.url, url.isFileURL else { return }
+            self.run(.shareFile, arguments: ["--path", url.path])
+        }
+    }
+
+    @objc private func clearSharedFromMenu() {
+        run(.clearShared)
+    }
+
+    @objc private func toggleReadRelayFromMenu() {
+        run(.relayToggle)
+    }
+
+    @objc private func chooseRelayAllowDir() {
+        guard inFlight == nil, !selectingProject, instructions == nil, setupSheet == nil else { return }
+        let panel = revealWindow()
+        let picker = NSOpenPanel()
+        picker.title = "添加白名单只读目录"
+        picker.prompt = "加入白名单"
+        picker.message = "仅放行你选中的具体子目录（如 ~/.gemini/antigravity、~/.claude/skills、~/.codex/skills），始终硬拦凭据与数据库文件。"
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.allowsMultipleSelection = false
+        picker.canCreateDirectories = false
+        picker.showsHiddenFiles = true
+        selectingProject = true
+        renderButtons()
+        picker.beginSheetModal(for: panel) { [weak self] response in
+            guard let self else { return }
+            self.selectingProject = false
+            self.renderButtons()
+            guard response == .OK, let url = picker.url, url.isFileURL else { return }
+            self.run(.relayAddDir, arguments: ["--path", url.path])
+        }
+    }
+
+    @objc private func removeRelayAllowDir(_ sender: NSMenuItem) {
+        guard let dirPath = sender.representedObject as? String, !dirPath.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "移除白名单只读目录？"
+        alert.informativeText = "移除后 Gemini 将无法通过只读中转访问：\n\(dirPath)"
+        alert.addButton(withTitle: "移除")
+        alert.addButton(withTitle: "取消")
+        if alert.runModal() == .alertFirstButtonReturn {
+            run(.relayRemoveDir, arguments: ["--path", dirPath])
+        }
     }
 
     @objc private func undoProjectTurn(_ sender: NSMenuItem) {
@@ -1236,6 +1346,74 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
             item.isEnabled = idle
             syncBackSubmenu.addItem(item)
         }
+
+        // 6. Temporary Share & Allowlist Read-Only Relay Submenu
+        relaySubmenu.removeAllItems()
+        let rr = status?.readRelay
+        let sharedCount = rr?.shared?.batchCount ?? 0
+        let relayOn = rr?.enabled == true
+        let allowDirs = rr?.allowDirs ?? []
+        let homePath = FileManager.default.homeDirectoryForCurrentUser.path
+
+        let shareItem = NSMenuItem(
+            title: "📎 临时共享文件/目录给 Gemini…",
+            action: #selector(chooseFileToShare),
+            keyEquivalent: ""
+        )
+        shareItem.target = self
+        shareItem.isEnabled = idle
+        relaySubmenu.addItem(shareItem)
+
+        let clearLabel = sharedCount > 0 ? "🧹 清空临时共享区（_shared · \(sharedCount) 批）" : "🧹 清空临时共享区（当前为空）"
+        let clearItem = NSMenuItem(title: clearLabel, action: #selector(clearSharedFromMenu), keyEquivalent: "")
+        clearItem.target = self
+        clearItem.isEnabled = idle && sharedCount > 0
+        relaySubmenu.addItem(clearItem)
+
+        relaySubmenu.addItem(.separator())
+
+        let toggleItem = NSMenuItem(
+            title: "⚡ 启用白名单只读中转（默认关）",
+            action: #selector(toggleReadRelayFromMenu),
+            keyEquivalent: ""
+        )
+        toggleItem.target = self
+        toggleItem.state = relayOn ? .on : .off
+        toggleItem.isEnabled = idle
+        relaySubmenu.addItem(toggleItem)
+
+        let addDirItem = NSMenuItem(
+            title: "📂 添加白名单只读目录…",
+            action: #selector(chooseRelayAllowDir),
+            keyEquivalent: ""
+        )
+        addDirItem.target = self
+        addDirItem.isEnabled = idle
+        relaySubmenu.addItem(addDirItem)
+
+        let listRoot = NSMenuItem(
+            title: "📋 已放行白名单目录（\(allowDirs.count)）",
+            action: nil,
+            keyEquivalent: ""
+        )
+        let listMenu = NSMenu()
+        listMenu.autoenablesItems = false
+        if allowDirs.isEmpty {
+            let emptyDir = NSMenuItem(title: "尚未添加白名单目录", action: nil, keyEquivalent: "")
+            emptyDir.isEnabled = false
+            listMenu.addItem(emptyDir)
+        } else {
+            for d in allowDirs {
+                let display = d.hasPrefix(homePath + "/") ? "~/" + String(d.dropFirst(homePath.count + 1)) : d
+                let rmItem = NSMenuItem(title: "✕ 移除：\(display)", action: #selector(removeRelayAllowDir(_:)), keyEquivalent: "")
+                rmItem.target = self
+                rmItem.representedObject = d
+                rmItem.isEnabled = idle
+                listMenu.addItem(rmItem)
+            }
+        }
+        listRoot.submenu = listMenu
+        relaySubmenu.addItem(listRoot)
     }
 
     private func revealWindow() -> NSWindow {
@@ -1540,7 +1718,19 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
                             showDetails(title: "无损换窗交接口令", details: details)
                         }
                     }
-                } else if action == .geminiReconnect || action == .geminiAutoHealToggle {
+                } else if action == .shareFile {
+                    if let details = reply.details, !details.isEmpty, details.utf8.count <= 32 * 1024 {
+                        NSPasteboard.general.clearContents()
+                        let copied = NSPasteboard.general.setString(details, forType: .string)
+                        setNotice(copied ? "\(summary) 路径说明已复制到剪贴板。" : summary)
+                        if copied {
+                            postBannerNotification(title: "Pure Gemini · 文件已临时共享", body: summary)
+                        }
+                        if window?.isVisible == true {
+                            showDetails(title: "已临时共享给 Gemini", details: details)
+                        }
+                    }
+                } else if action == .geminiReconnect || action == .geminiAutoHealToggle || action == .clearShared || action == .relayToggle || action == .relayAddDir || action == .relayRemoveDir {
                     if window?.isVisible != true {
                         postBannerNotification(title: "Pure Gemini", body: summary)
                     }
@@ -1651,6 +1841,11 @@ private final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate, 
         geminiHealthSubmenuItem?.title = ghState == "wedged"
             ? "⚠️ Gemini 卡死修复（长连接僵死 · 点此重启）"
             : (ghState == "lagging" ? "🟡 Gemini 卡死修复（老对话较卡）" : "🩺 Gemini 卡死修复")
+        let rrOn = status?.readRelay?.enabled == true
+        let rrCount = status?.readRelay?.allowCount ?? 0
+        relaySubmenuItem?.title = rrOn
+            ? "📎 临时共享与白名单中转（已开 · \(rrCount) 目录）"
+            : "📎 临时共享与白名单中转"
         toolsDrawerItem?.title = isPlanLocked
             ? "🛠️ 工具与安全（🔒 只读中）"
             : (ghState == "wedged" ? "🛠️ 工具与安全（⚠️ Gemini卡死）" : "🛠️ 工具与安全")

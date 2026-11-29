@@ -201,7 +201,7 @@ class TestV4100Upgrade(unittest.TestCase):
                     app = DashboardApp(ws, st)
                     try:
                         ov = app.overview()
-                        self.assertEqual(ov["version"], "4.11.0")
+                        self.assertEqual(ov["version"], "4.12.0")
                         self.assertIsInstance(ov["gemini_health"], dict)
                         row = next(r for r in ov["slots"] if r["slot"] == "work")
                         self.assertIsInstance(row["session_fatigue"], dict)
@@ -213,7 +213,7 @@ class TestV4100Upgrade(unittest.TestCase):
                 runner.close()
 
     def test_05_desktop_service_actions_and_version_4_10_1(self):
-        self.assertEqual(ag_v4_lib.__version__, "4.11.0")
+        self.assertEqual(ag_v4_lib.__version__, "4.12.0")
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp).resolve()
             (home / "ag-workspaces").mkdir()

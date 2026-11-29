@@ -1458,7 +1458,7 @@ class GlobalSupervisor:
         if action in {
             "plan_status", "plan_lock", "plan_unlock", "snapshot_create", "undo_turn", "compact_handoff",
             "ledger_read", "ledger_update", "project_list", "folder_adopt", "folder_sync_back",
-            "secret_list", "secret_set", "secret_delete", "detect_recipes",
+            "secret_list", "secret_set", "secret_delete", "detect_recipes", "read_relay",
         }:
             from .code_intelligence import detect_project_recipes
             from .harness_control import (
@@ -1557,6 +1557,27 @@ class GlobalSupervisor:
                 if res.get("ok"):
                     res["badge"] = "[UNDO_APPLIED]"
                     res["message"] = "[UNDO_APPLIED] " + str(res.get("message") or "")
+                return (0 if res.get("ok") else 1), json.dumps(res, ensure_ascii=False, indent=2)
+            if action == "read_relay":
+                from .read_relay import relay_list, relay_read_text, relay_stage_file, relay_status
+                op = str(payload.get("op") or "status").strip().lower()
+                raw_path = str(payload.get("path") or "").strip()
+                if op == "status":
+                    res = relay_status(self.ws_root, self.st_root)
+                elif op == "list":
+                    res = relay_list(self.ws_root, self.st_root, raw_path)
+                elif op == "read_text":
+                    res = relay_read_text(
+                        self.ws_root,
+                        self.st_root,
+                        raw_path,
+                        offset_bytes=int(payload.get("offset_bytes") or 0),
+                        tail_lines=int(payload.get("tail_lines") or 0),
+                    )
+                elif op == "stage":
+                    res = relay_stage_file(self.ws_root, self.st_root, raw_path)
+                else:
+                    res = {"ok": False, "message": f"Unsupported `read_relay` op `{op}` (allowed: status, list, read_text, stage)."}
                 return (0 if res.get("ok") else 1), json.dumps(res, ensure_ascii=False, indent=2)
             if action == "project_list":
                 return 0, json.dumps({"projects": discover_projects(self.ws_root, self.st_root)}, ensure_ascii=False, indent=2)
@@ -2397,6 +2418,10 @@ class GlobalSupervisor:
                 heal = maybe_auto_heal_gemini(self.st_root)
                 if heal.get("triggered"):
                     self.log_audit("auto_heal", "gemini_reconnect", 0, "Auto-restarted wedged Gemini.app (iRPC code=4)")
+            if now_mono - float(getattr(self, "_last_shared_prune", 0.0)) >= 1800.0:
+                self._last_shared_prune = now_mono
+                from .read_relay import prune_expired_shared
+                prune_expired_shared(self.ws_root)
         except Exception:
             pass
         self.refresh_registered_task_summaries()

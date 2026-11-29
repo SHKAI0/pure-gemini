@@ -70,6 +70,7 @@ PLAN_MODE_READONLY_SUPERVISOR_ACTIONS = {
     "ping", "desktop_health", "gh_status", "slot_list", "reload",
     "plan_status", "plan_lock", "plan_unlock", "ledger_read", "ledger_update",
     "secret_list", "project_list", "detect_recipes", "compact_handoff", "snapshot_create",
+    "read_relay",
 }
 PLAN_MODE_READONLY_SLOT_ACTIONS = {
     "ping", "pong", "status", "handoff", "graph", "refresh_map",
@@ -690,7 +691,7 @@ def ensure_baseline_snapshot(proj: dict, trigger: str = "baseline_auto") -> dict
         return None
 
 
-SKILL_PROTOCOL_VERSION = "4.11"
+SKILL_PROTOCOL_VERSION = "4.12"
 UNLOCK_CHALLENGE_TTL_SECONDS = 300
 UNLOCK_CHALLENGE_MAX_ATTEMPTS = 5
 

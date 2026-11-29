@@ -1,9 +1,9 @@
 ---
 name: pure-gemini-v4
-description: Pure-Gemini V4.11 确定性工程护栏与默认研发工作流套件：支持在对话框直接输入 /plan（只读讨论锁）、/go（一次性桌面确认码安全解锁）、/handoff（无损换新窗防卡顿）、/undo（先预览后确认撤销）、/snap（保存快照）；内置三档轻 Grill-Me 执行契约、APFS/Git 秒级快照、双个人浏览器零弹窗桥接、本机密钥保险箱、PageRank 精简地图与零断连本机盲审。
+description: Pure-Gemini V4.12 确定性工程护栏与默认研发工作流套件：支持对话框内快捷指令 /plan（只读讨论锁）、/go（一次性桌面确认码安全解锁）、/handoff（无损换新窗防卡顿）、/undo（先预览后确认撤销）、/snap（保存快照），以及受控只读中转（临时共享 _shared/ + 白名单目录 read_relay 脱敏直读与安全后缀单向拷贝）；内置轻 Grill-Me 执行契约、APFS/Git 秒级快照、双个人浏览器零弹窗桥接、本机密钥保险箱、PageRank 精简地图与零断连本机盲审。
 allowed-tools: client default_api conversations
 ---
-# Pure-Gemini V4.11 默认工程工作流与确定性护栏协议
+# Pure-Gemini V4.12 默认工程工作流与确定性护栏协议
 
 本技能不仅定义 Pure-Gemini 本地执行底座协议，还**默认内置完整的高纪律软件工程工作流与对话框原生快捷指令**（与操作系统、Git 物理门禁 1:1 绑定）：
 
@@ -18,7 +18,7 @@ allowed-tools: client default_api conversations
 
 ## 零、对话框快捷指令（Slash Commands · 遇指令优先立即执行）
 
-当用户在对话框中输入以下快捷指令（若 Gemini 输入框把 `/` 当成内置工具补全，用户也可用 `//`、`#` 前缀或同义自然语言，例如 `//plan`、`#plan`、“先只读讨论”），**必须立即调用对应的本机总控动作**，并在回复首行显式输出回执徽章（**严禁口头假装已执行**）。调用总控时，所有请求建议附带 `"skill_version": "4.11"` 以便宿主自动检测技能包是否需要更新：
+当用户在对话框中输入以下快捷指令（若 Gemini 输入框把 `/` 当成内置工具补全，用户也可用 `//`、`#` 前缀或同义自然语言，例如 `//plan`、`#plan`、“先只读讨论”），**必须立即调用对应的本机总控动作**，并在回复首行显式输出回执徽章（**严禁口头假装已执行**）。调用总控时，所有请求建议附带 `"skill_version": "4.12"` 以便宿主自动检测技能包是否需要更新：
 
 | 用户输入（支持 `/`、`//`、`#`） | 立即调用的总控动作（或 MCP 工具） | 回复首行必填徽章与行为规范 |
 |---|---|---|
@@ -43,12 +43,17 @@ allowed-tools: client default_api conversations
 
 ---
 
-## 二、Gemini Tasks 入口与防断连铁律
+## 二、Gemini Tasks 入口、受控只读中转与防断连铁律
 
 先读取 Connected Folders 中的 `_supervisor/ctl/HANDOFF.md`、`_supervisor/ctl/SESSION_LEDGER.md`（以及项目槽位内的 `ctl/HANDOFF.md` 与精简地图 `ctl/CODE_MAP_COMPACT.md`）：
 
 - **严禁调用云端 `invoke_subagent`**：避免触发桌面端 Connected Folders 挂载重置；需要第二视角审稿时，直接调用本机 `slot_dispatch` 的 `blind_review`（零断连）。
 - **原生 Shell 往返已验证时**：通过授权目录中的 `bin/pure_gemini_client.py call --ctl <ctl目录> --wait 5`（JSON 走 stdin）调用同一后台；代码编辑优先使用原生文件工具。
+- **跨沙箱受控只读中转（`action: "read_relay"` / MCP `pg_read_relay`）**：
+  - 当需要读取 `~/ag-workspaces` 外部的文件（例如用户手动添加进白名单的 `~/.gemini/antigravity/`、`~/.claude/skills/`、`~/.codex/skills/`），先调 `op: "status"` 确认白名单状态：
+    - **纯文本/代码/日志** → 调 `op: "list"` / `op: "read_text"`（单次 ≤256KB，支持 `offset_bytes` / `tail_lines`，宿主自动脱敏防 DLP）；
+    - **压缩包/图片/PDF/Markdown（`.zip`/`.md`/`.txt`/`.png`/`.jpg`/`.webp`/`.pdf`/`.csv`）** → 调 `op: "stage"` 单向拷贝进 `~/ag-workspaces/_shared/<批次>/`（24 小时自动清理），随后你即可直接在 Connected Folders 原地读取或看图；
+    - **安全死线**：默认关闭；硬拦 `~/ag-runner-state`、`.db`/`.sqlite`/`.plist`/`.env`、`*oauth*`/`*auth*`/`*cred*`/`*secret*`/`*token*` 与符号链接。若目标不在白名单或中转未开启，请提示用户在菜单栏「🛠️ 工具与安全 → 📎 临时共享与白名单中转」一键临时共享单文件或添加对应白名单目录。
 - **结果不明确（`result_unconfirmed`）**：保留原 `request_id` 仅用 `wait` / `status` 续查，严禁重投或切换通道。
 - **长对话防卡顿交接**：当回执出现 `[HANDOFF_RECOMMENDED]` 或完成一个大阶段时，主动提醒用户输入 `/handoff`（或在菜单栏点「✨ 换新对话继续」），并同步 `ledger_update` 写入 `current_step`、`pending_decisions` 与 `pitfalls`，确保换新窗零失忆。
 
@@ -67,6 +72,6 @@ allowed-tools: client default_api conversations
 
 ## 四、三模统一接入速查
 
-1. **原生 MCP（推荐：Claude Code / Antigravity / Cursor / Windsurf）**：直接调用 `pg_slot_open`（支持 `verify="auto"`）、`pg_search_code`、`pg_test_impact`、`pg_verify`、`pg_blind_review`、`pg_checkpoint`、`pg_plan_mode`、`pg_undo_turn`（含 `preview`/`handoff`）、`pg_ledger`、`pg_browser`、`pg_secrets`。
+1. **原生 MCP（推荐：Claude Code / Antigravity / Cursor / Windsurf）**：直接调用 `pg_slot_open`（支持 `verify="auto"`）、`pg_search_code`、`pg_test_impact`、`pg_verify`、`pg_blind_review`、`pg_checkpoint`、`pg_plan_mode`、`pg_undo_turn`（含 `preview`/`handoff`）、`pg_read_relay`、`pg_ledger`、`pg_browser`、`pg_secrets`。
 2. **一步同步 CLI**：`pure_gemini_supervisor.py call --action ...` 与 `pure_gemini_v4.py call --slot <slot> --action ...`。
-3. **文件信箱（受限桌面端）**：读 `HANDOFF.md` 获取 `NextRequestId` → 写 `ctl/requests/req_<id>.json`（附 `"skill_version": "4.11"`）→ 读 `ctl/responses/res_<id>.md`。
+3. **文件信箱（受限桌面端）**：读 `HANDOFF.md` 获取 `NextRequestId` → 写 `ctl/requests/req_<id>.json`（附 `"skill_version": "4.12"`）→ 读 `ctl/responses/res_<id>.md`。

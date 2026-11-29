@@ -243,7 +243,7 @@ class TestV4110Upgrade(unittest.TestCase):
                 sup.close()
 
         skill_md = (REPO_ROOT / "skills" / "pure-gemini-v4" / "SKILL.md").read_text(encoding="utf-8")
-        for token in ("/plan", "/go", "/handoff", "/undo", "/snap", "[UNLOCK_CONFIRMATION_REQUIRED]", "[UNDO_PREVIEW]", "4.11"):
+        for token in ("/plan", "/go", "/handoff", "/undo", "/snap", "[UNLOCK_CONFIRMATION_REQUIRED]", "[UNDO_PREVIEW]", SKILL_PROTOCOL_VERSION):
             self.assertIn(token, skill_md)
 
     def test_04_unified_inspect_and_open_any_folder_git_dirty_and_plain_dir(self):
@@ -291,7 +291,7 @@ class TestV4110Upgrade(unittest.TestCase):
             self.assertTrue(opened_plain.get("details"))
 
     def test_05_version_is_4_11_0_and_swift_ui_guards(self):
-        self.assertEqual(ag_v4_lib.__version__, "4.11.0")
+        self.assertEqual(ag_v4_lib.__version__, "4.12.0")
         swift_src = (REPO_ROOT / "desktop" / "macos" / "PureGemini.swift").read_text(encoding="utf-8")
         for marker in (
             'autosaveName = "PureGeminiStatusItem"',

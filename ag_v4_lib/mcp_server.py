@@ -519,6 +519,8 @@ MCP_TOOLS_SCHEMA.extend([
      'inputSchema': {'type': 'object', 'properties': {'slot': _slot_prop(), 'write_feedback': {'type': 'boolean'}, 'reviewer_cli': {'type': 'string', 'enum': ['deterministic', 'codex', 'claude']}}, 'additionalProperties': False}},
     {'name': 'pg_detect_recipes', 'description': 'Safely inspect a local repository manifest (read-only) to detect suggested verify and quick_verify recipes.',
      'inputSchema': {'type': 'object', 'properties': {'repo_path': {'type': 'string'}}, 'required': ['repo_path'], 'additionalProperties': False}},
+    {'name': 'pg_read_relay', 'description': 'Controlled read-only relay for explicitly human-allowlisted directories (default OFF). Supports status, list, redacted read_text (<=256KiB), and one-way safe-extension stage (.zip/.md/.txt/.png/.jpg/.webp/.pdf/.csv) into ~/ag-workspaces/_shared/. Always blocks state_root, .db/.sqlite/.plist, and credential files.',
+     'inputSchema': {'type': 'object', 'properties': {'op': {'type': 'string', 'enum': ['status', 'list', 'read_text', 'stage']}, 'path': {'type': 'string'}, 'offset_bytes': {'type': 'integer', 'minimum': 0}, 'tail_lines': {'type': 'integer', 'minimum': 0, 'maximum': 2000}}, 'required': ['op'], 'additionalProperties': False}},
 ])
 
 
@@ -863,6 +865,19 @@ class MCPStdioServer:
                         sup_p[k] = args[k]
                 return self.bridge.call_supervisor(sup_p, timeout=30.0)
             return 1, f"Unsupported `pg_ledger` op `{op}`."
+
+        if name == "pg_read_relay":
+            op = str(args.get("op") or "status").strip().lower()
+            sup_p: dict[str, typing.Any] = {
+                "action": "read_relay",
+                "op": op,
+                "path": str(args.get("path") or ""),
+            }
+            if "offset_bytes" in args and args["offset_bytes"] is not None:
+                sup_p["offset_bytes"] = int(args["offset_bytes"])
+            if "tail_lines" in args and args["tail_lines"] is not None:
+                sup_p["tail_lines"] = int(args["tail_lines"])
+            return self.bridge.call_supervisor(sup_p, timeout=60.0)
 
         if name == "pg_blind_review":
             return self.bridge.call_slot(

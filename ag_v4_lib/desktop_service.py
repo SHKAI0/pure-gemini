@@ -419,8 +419,11 @@ class DesktopService:
             for p in projects_raw[:24]
         ]
         gemini_health = inspect_gemini_health(self.paths.state_root, home=self.paths.home)
+        from .read_relay import relay_status
+        read_relay = relay_status(self.paths.ws_root, self.paths.state_root)
         return dict(version=version, service=service, installation=installation, gemini=gemini,
                     gemini_health=gemini_health,
+                    read_relay=read_relay,
                     browser=browser_status(self.paths.state_root),
                     user_browser=user_browser_status(self.paths.state_root, home=self.paths.home),
                     user_chrome=user_browser_status(self.paths.state_root, home=self.paths.home, channel='chrome'),
@@ -1338,6 +1341,46 @@ class DesktopService:
         except ValueError as exc:
             return _reply(False, str(exc))
 
+    def share_file(self, path: Path | None) -> dict:
+        if path is None:
+            return _reply(False, '请选择要临时共享给 Gemini 的文件或文件夹。')
+        from .read_relay import share_path_to_workspace
+        res = share_path_to_workspace(self.paths.ws_root, self.paths.state_root, path, home=self.paths.home)
+        return _reply(bool(res.get('ok')), str(res.get('message', '')), details=res.get('details'), shared_item=res, status=self.status())
+
+    def clear_shared(self) -> dict:
+        from .read_relay import clear_shared_dir
+        res = clear_shared_dir(self.paths.ws_root)
+        return _reply(bool(res.get('ok')), str(res.get('message', '')), shared_clear=res, status=self.status())
+
+    def relay_status_op(self) -> dict:
+        from .read_relay import relay_status
+        st = relay_status(self.paths.ws_root, self.paths.state_root)
+        return _reply(True, '已读取白名单只读中转状态。', read_relay=st, status=self.status())
+
+    def relay_toggle(self) -> dict:
+        from .read_relay import read_relay_config, set_read_relay_enabled
+        cur = read_relay_config(self.paths.state_root)
+        updated = set_read_relay_enabled(self.paths.state_root, not bool(cur.get('enabled', False)))
+        state_lbl = '已启用' if updated['enabled'] else '已关闭'
+        cnt = len(updated.get('allow_dirs') or [])
+        extra = '（当前白名单为空，请再添加需要放行的目录）' if updated['enabled'] and cnt == 0 else f'（已放行 {cnt} 个目录）'
+        return _reply(True, f'白名单只读中转{state_lbl}{extra}。', read_relay=updated, status=self.status())
+
+    def relay_add_dir(self, path: Path | None) -> dict:
+        if path is None:
+            return _reply(False, '请选择要加入只读白名单的目录。')
+        from .read_relay import add_read_relay_dir
+        res = add_read_relay_dir(self.paths.state_root, path, home=self.paths.home)
+        return _reply(bool(res.get('ok')), str(res.get('message', '')), read_relay=res.get('config'), status=self.status())
+
+    def relay_remove_dir(self, path: Path | None) -> dict:
+        if path is None:
+            return _reply(False, '请指定要移除的白名单目录。')
+        from .read_relay import remove_read_relay_dir
+        res = remove_read_relay_dir(self.paths.state_root, str(path))
+        return _reply(bool(res.get('ok')), str(res.get('message', '')), read_relay=res.get('config'), status=self.status())
+
     def connection_instructions(self) -> dict:
         command = shlex.join([str(self.paths.python), '-B', str(self.paths.code / _ENTRYPOINTS[2]),
                               '--workspaces-root', str(self.paths.ws_root), '--state-root', str(self.paths.state_root)])
@@ -1365,6 +1408,7 @@ class DesktopService:
         *,
         project: str = '',
         folder: Path | None = None,
+        path: Path | None = None,
         scope: str = '',
         key: str = '',
         value: str = '',
@@ -1372,6 +1416,7 @@ class DesktopService:
         dry_run: bool = False,
         ttl_minutes: int = 0,
     ) -> dict:
+        target_path = path if path is not None else folder
         operations = {'status': lambda: _reply(True, '本地状态已读取。', status=self.status()), 'doctor': self.doctor,
                       'setup-status': self.setup_status,
                       'install': self.install, 'repair': self.repair, 'pause': self.pause, 'resume': self.resume,
@@ -1391,6 +1436,12 @@ class DesktopService:
                       'inspect-any-folder': lambda: self.inspect_any_folder(folder),
                       'open-any-folder': lambda: self.open_any_folder(folder),
                       'folder-sync-back': lambda: self.folder_sync_back(project=project, dry_run=dry_run),
+                      'share-file': lambda: self.share_file(target_path),
+                      'clear-shared': self.clear_shared,
+                      'relay-status': self.relay_status_op,
+                      'relay-toggle': self.relay_toggle,
+                      'relay-add-dir': lambda: self.relay_add_dir(target_path),
+                      'relay-remove-dir': lambda: self.relay_remove_dir(target_path),
                       'secret-list': lambda: self.secret_list(scope=scope),
                       'secret-set': lambda: self.secret_set(scope=scope or 'global', key=key, value=value, dotenv_text=dotenv_text),
                       'secret-delete': lambda: self.secret_delete(scope=scope or 'global', key=key),

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pure-gemini"
-version = "4.11.0"
+version = "4.12.0"
 description = "Deterministic local engineering harness & commit gatekeeper for AI coding agents (MCP + CLI + Mailbox | macOS, Windows, Linux): isolated Git worktrees, clean-snapshot checkpoint gates, optional Docker network-none sandbox, SQLite FTS5/AST blast-radius index, headless UI probe, and interactive diff review."
 readme = "README.md"
 requires-python = ">=3.9"
